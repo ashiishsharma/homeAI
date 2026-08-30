@@ -27,6 +27,7 @@ class OllamaClient:
         return {
             "num_ctx": self._s.num_ctx,
             "num_predict": num_predict if num_predict is not None else self._s.num_predict,
+            "num_gpu": self._s.num_gpu,
         }
 
     def warm(self) -> bool:
@@ -34,6 +35,11 @@ class OllamaClient:
 
         Called at startup so the first real Alexa turn doesn't pay the load
         cost, which on this hardware exceeds the whole response budget.
+
+        Sends the same options as a real request, and must keep doing so:
+        Ollama reloads the model when the options change, so warming it
+        under a different offload or context setting would throw the load
+        away on the first question and defeat the point of warming at all.
         """
         try:
             resp = self._client.post(
@@ -43,6 +49,7 @@ class OllamaClient:
                     "messages": [],
                     "stream": False,
                     "keep_alive": self._s.keep_alive,
+                    "options": self._options(None),
                 },
                 timeout=httpx.Timeout(180.0, connect=self._s.connect_timeout_s),
             )

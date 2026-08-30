@@ -119,6 +119,8 @@ Ubuntu 22.04, kernel 6.8. Quadro P2000, Pascal (SM 6.1). Driver 580.173.02.
 
 Budget for weights *plus* KV cache: a ~3B model at Q4_K_M (~2.0 GB) leaves room for `num_ctx=4096`. Check resident size with `ollama ps`, not `ollama list` (which reports disk size and will mislead you). Watch `nvidia-smi` for spill — CPU fallback is slow enough to be felt even without a hard deadline.
 
+**Ollama will spill even when the model fits, so `num_gpu` is set to 99.** Measured on the ZBook: left to its own estimator, Ollama put 22% of `llama3.2:3b` on the CPU while 1.3 GB of VRAM sat unused. The estimator is conservative because this GPU also drives a display. Asking for every layer takes it to `100% GPU` with room to spare. This is why a bare `ollama run llama3.2:3b` shows a CPU/GPU split while the worker does not — the split is the default, not a fault, and only the worker sends the option. If the model is ever changed for a larger one, this is the first setting to reconsider, since it now overrides Ollama's own fitting judgement.
+
 The model is pinned resident rather than loaded per request: `keep_alive` is `-1` on every call, and the worker calls `client.warm()` at startup so the first real question doesn't pay the load cost — which on this hardware exceeds an entire Alexa turn. The cost of pinning is that the VRAM budget above is occupied continuously, which is the intended trade.
 
 Pascal caveats: no bf16, no meaningful flash-attention benefit. The 580 driver branch is the last NVIDIA line carrying Pascal forward; verify GPU offload still works before accepting a driver upgrade.

@@ -88,11 +88,32 @@ Then verify three things, because each one is a distinct failure:
 ollama ps
 ```
 
-Read the **PROCESSOR** column: it must say `100% GPU`. Anything mentioning CPU
-means the model spilled, and generation will be slow enough to feel even
-though nothing here has a hard deadline. Note also that `ollama ps` reports
-*resident* size — use it, not `ollama list`, which reports disk size and will
-mislead you about VRAM.
+Read the **PROCESSOR** column. Note also that `ollama ps` reports *resident*
+size — use it, not `ollama list`, which reports disk size and will mislead you
+about VRAM.
+
+At this point a CPU/GPU split such as `22%/78% CPU/GPU` is **expected and not a
+fault**. Ollama's offload estimator is conservative on this card because it
+also drives a display, and it will leave VRAM unused rather than commit it. The
+worker corrects this by sending `num_gpu` (99, meaning every layer) on both its
+warm-up and its generation calls; a bare `ollama run` sends no such option, so
+it shows the default split. The check that matters is the one in step 4, after
+the worker has warmed the model.
+
+To confirm the correction independently of the stack:
+
+```bash
+curl -s http://127.0.0.1:11434/api/chat -d '{
+  "model":"llama3.2:3b",
+  "messages":[{"role":"user","content":"hi"}],
+  "options":{"num_gpu":99,"num_ctx":4096},
+  "keep_alive":-1,"stream":false}' > /dev/null
+ollama ps      # PROCESSOR should now read 100% GPU
+```
+
+A genuine spill — one that persists *with* `num_gpu` set — means the model no
+longer fits, and is worth acting on: CPU fallback is slow enough to feel even
+without a hard deadline.
 
 ```bash
 ss -tlnp | grep 11434
@@ -140,6 +161,20 @@ Wait for `model llama3.2:3b warmed and pinned in VRAM` followed by
 `worker ready, waiting for jobs`. The warm-up pulls the model into VRAM at
 startup so the first real question doesn't pay a load cost that exceeds an
 entire Alexa turn.
+
+**This is the placement check that counts**, because the worker's warm-up is
+the first load that carries `num_gpu`:
+
+```bash
+ollama ps        # PROCESSOR must read 100% GPU
+nvidia-smi       # llama-server should hold ~2.6 GB, with headroom left
+```
+
+If it still reads a CPU split here, the model is genuinely too big for what
+the desktop and AgentDVR leave behind. Reclaim the ~317 MiB the desktop holds
+with `sudo systemctl isolate multi-user.target`, or drop `NUM_CTX` to 2048,
+which frees roughly 225 MiB of KV cache and still leaves far more context than
+a spoken answer needs.
 
 Now the two checks that matter:
 

@@ -61,6 +61,13 @@ class Settings(BaseSettings):
     # cut short; length is handled by chunking the speech, not by capping
     # generation.
     num_predict: int = -1
+    # How many layers to put on the GPU; 99 means "all of them". This is a
+    # correction, not a tuning knob. Left to itself Ollama's offload
+    # estimator under-commits on the P2000 — measured on the ZBook it ran
+    # 22% of the model on CPU while 1.3 GB of VRAM sat unused. It is
+    # conservative because the card also drives a display. Lower this only
+    # if the model genuinely stops fitting.
+    num_gpu: int = 99
     connect_timeout_s: float = 2.0
 
     # --- Worker ----------------------------------------------------------

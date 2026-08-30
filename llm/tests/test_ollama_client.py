@@ -95,6 +95,35 @@ def test_generation_is_uncapped_by_default():
 
 
 @respx.mock
+def test_every_layer_is_offloaded_to_the_gpu():
+    """Ollama's own estimator under-commits on the ZBook's P2000, running
+    part of the model on CPU while VRAM sits free. Asking for all the
+    layers is what keeps generation on the GPU."""
+    route = respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(200, content=chunk("x", done=True))
+    )
+    OllamaClient(Settings()).stream_chat([{"role": "user", "content": "hi"}], Deadline(5.0))
+
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["options"]["num_gpu"] == 99
+
+
+@respx.mock
+def test_warm_sends_the_same_options_as_generation():
+    """Ollama reloads the model when options change, so warming it under a
+    different offload or context setting would throw the load away on the
+    first real question."""
+    route = respx.post(CHAT_URL).mock(return_value=httpx.Response(200, json={}))
+    client = OllamaClient(Settings())
+    client.warm()
+    client.stream_chat([{"role": "user", "content": "hi"}], Deadline(5.0))
+
+    warm_payload = json.loads(route.calls[0].request.content)
+    chat_payload = json.loads(route.calls[1].request.content)
+    assert warm_payload["options"] == chat_payload["options"]
+
+
+@respx.mock
 def test_complete_generation_is_never_trimmed(client: OllamaClient):
     """A stream that reaches done=True is returned whole, including a final
     fragment with no sentence terminator."""
