@@ -1,0 +1,234 @@
+"""End-to-end turn tests: real ask-sdk dispatch over a fake Redis."""
+
+import json
+import re
+import threading
+
+import pytest
+from ask_sdk_core.serialize import DefaultSerializer
+from ask_sdk_model import RequestEnvelope
+
+from alexa_ollama.jobs import JobStore
+from alexa_ollama.skill import (
+    MORE_TO_COME,
+    NOTHING_PENDING,
+    STILL_THINKING,
+    WELCOME,
+    build_skill,
+)
+
+SERIALIZER = DefaultSerializer()
+SESSION_ID = "sess-1"
+
+
+def _envelope(request: dict, attributes: dict | None = None) -> dict:
+    return {
+        "version": "1.0",
+        "session": {
+            "new": False,
+            "sessionId": SESSION_ID,
+            "application": {"applicationId": "app"},
+            "attributes": attributes or {},
+            "user": {"userId": "user-1"},
+        },
+        "context": {
+            "System": {
+                "application": {"applicationId": "app"},
+                "user": {"userId": "user-1"},
+            }
+        },
+        "request": request,
+    }
+
+
+def launch() -> dict:
+    return _envelope({"type": "LaunchRequest", "requestId": "r0", "locale": "en-GB"})
+
+
+def chat(query: str, attributes: dict | None = None) -> dict:
+    return _envelope(
+        {
+            "type": "IntentRequest",
+            "requestId": "r1",
+            "locale": "en-GB",
+            "intent": {
+                "name": "ChatIntent",
+                "slots": {
+                    "query": {
+                        "name": "query",
+                        "value": query,
+                        "confirmationStatus": "NONE",
+                        # Present on real requests; the handler reads it first.
+                        "slotValue": {"type": "Simple", "value": query},
+                    }
+                },
+            },
+        },
+        attributes,
+    )
+
+
+def cont(attributes: dict | None = None) -> dict:
+    return _envelope(
+        {
+            "type": "IntentRequest",
+            "requestId": "r2",
+            "locale": "en-GB",
+            "intent": {"name": "ContinueIntent", "slots": {}},
+        },
+        attributes,
+    )
+
+
+class Turn:
+    """A dispatched turn, unwrapped into the bits the tests care about."""
+
+    def __init__(self, response_envelope) -> None:
+        self.attributes = response_envelope.session_attributes or {}
+        ssml = response_envelope.response.output_speech.ssml
+        self.speech = re.sub(r"</?speak>", "", ssml).strip()
+
+
+@pytest.fixture
+def skill(settings, store):
+    return build_skill(settings, store)
+
+
+def invoke(skill, envelope_dict: dict) -> Turn:
+    envelope = SERIALIZER.deserialize(json.dumps(envelope_dict), RequestEnvelope)
+    return Turn(skill.invoke(envelope, None))
+
+
+def fake_worker(store: JobStore, answer: str) -> threading.Thread:
+    """Stands in for the worker container: take one job, publish one answer."""
+
+    def run() -> None:
+        job = store.take(timeout_s=2)
+        if job is not None:
+            store.publish(job.id, answer)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_launch_greets_and_opens_the_session(skill):
+    assert invoke(skill, launch()).speech == WELCOME
+
+
+def test_answer_ready_in_time_is_spoken_on_the_same_turn(skill, store):
+    worker = fake_worker(store, "Paris is the capital of France.")
+    turn = invoke(skill, chat("what is the capital of France"))
+    worker.join(timeout=2)
+
+    assert turn.speech == "Paris is the capital of France."
+    assert turn.attributes["pending_job"] is None
+
+
+def test_slow_answer_defers_instead_of_failing(skill, store):
+    """No worker is running, so the turn must not block or error."""
+    turn = invoke(skill, chat("something slow"))
+
+    assert turn.speech == STILL_THINKING
+    assert turn.attributes["pending_job"]
+
+
+def test_deferred_answer_is_delivered_on_continue(skill, store):
+    first = invoke(skill, chat("something slow"))
+    assert first.speech == STILL_THINKING
+
+    # The worker finishes after the turn gave up.
+    job = store.take(timeout_s=1)
+    store.publish(job.id, "It finished eventually.")
+
+    second = invoke(skill, cont(first.attributes))
+    assert second.speech == "It finished eventually."
+
+
+def test_long_answer_is_delivered_in_full_across_turns(skill, store):
+    """Nothing is dropped: the pieces reassemble into the complete answer."""
+    sentences = [f"This is sentence number {i}." for i in range(60)]
+    answer = " ".join(sentences)
+    assert len(answer) > 100  # exceeds the test chunk limit, so it must split
+
+    worker = fake_worker(store, answer)
+    turn = invoke(skill, chat("tell me everything"))
+    worker.join(timeout=2)
+
+    spoken = []
+    assert turn.speech.endswith(MORE_TO_COME)
+    spoken.append(turn.speech[: -len(MORE_TO_COME)].strip())
+
+    attributes = turn.attributes
+    for _ in range(50):
+        if not attributes.get("answer_job"):
+            break
+        turn = invoke(skill, cont(attributes))
+        attributes = turn.attributes
+        text = turn.speech
+        if text.endswith(MORE_TO_COME):
+            text = text[: -len(MORE_TO_COME)].strip()
+        spoken.append(text)
+
+    assert " ".join(spoken) == answer
+
+
+def test_continue_without_anything_pending_is_handled(skill):
+    assert invoke(skill, cont()).speech == NOTHING_PENDING
+
+
+def test_new_question_supersedes_an_unfinished_one(skill, store):
+    first = invoke(skill, chat("first question"))
+    old_job = first.attributes["pending_job"]
+
+    # The worker answers the abandoned first question late.
+    job = store.take(timeout_s=1)
+    store.publish(job.id, "answer to the first question")
+
+    second = invoke(skill, chat("second question", first.attributes))
+
+    # The stale answer must not be spoken against the new question.
+    assert second.speech == STILL_THINKING
+    assert second.attributes["pending_job"] != old_job
+
+
+def test_full_length_answer_is_delivered_verbatim_at_production_settings():
+    """The real guarantee, at the real chunk size: a very long answer reaches
+    the user complete, and no single response exceeds Alexa's 8000-character
+    speech limit."""
+    import fakeredis
+
+    from alexa_ollama.config import Settings
+
+    prod = Settings(
+        skill_id="", verify_requests=False, first_wait_s=2.0, followup_wait_s=2.0
+    )
+    assert prod.speech_chunk_chars == 6000
+    assert prod.num_predict == -1
+
+    store = JobStore(prod, client=fakeredis.FakeRedis(decode_responses=True))
+    prod_skill = build_skill(prod, store)
+
+    # ~25k characters: four full responses' worth.
+    answer = " ".join(f"This is sentence number {i} of a very long answer." for i in range(500))
+    assert len(answer) > 20_000
+
+    worker = fake_worker(store, answer)
+    turn = invoke(prod_skill, chat("tell me everything you know"))
+    worker.join(timeout=3)
+
+    spoken: list[str] = []
+    attributes = None
+    for _ in range(50):
+        assert len(turn.speech) <= 8000, "a single response exceeded Alexa's speech limit"
+        text = turn.speech
+        if text.endswith(MORE_TO_COME):
+            text = text[: -len(MORE_TO_COME)].strip()
+        spoken.append(text)
+        attributes = turn.attributes
+        if not attributes.get("answer_job"):
+            break
+        turn = invoke(prod_skill, cont(attributes))
+
+    assert len(spoken) > 1, "this answer should have needed several turns"
+    assert " ".join(spoken) == answer
