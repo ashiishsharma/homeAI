@@ -316,6 +316,22 @@ so check that address is reachable from the host. A `400 Bad Request` from
 `keep_alive` being sent as a string. The worker no longer dies on queue errors,
 so a restart loop now means something the loop cannot catch.
 
+**`queue unreachable` repeating while `redis-cli -h 172.28.0.10 ping` returns
+`PONG`.** The network is fine and the address is right; do not go looking for a
+subnet clash. `PING` returns instantly, whereas `BRPOP` blocks — so this is a
+client-side socket timeout cutting the blocking read short, not a connectivity
+fault. `JobStore` pins `socket_timeout=None` to prevent it. If this reappears
+after a dependency bump, check what `redis-py` is defaulting to:
+
+```bash
+docker compose exec worker python -c \
+  "import redis; from alexa_ollama.config import get_settings; from alexa_ollama.jobs import JobStore; \
+   print(redis.__version__, JobStore(get_settings())._redis.connection_pool.make_connection().socket_timeout)"
+```
+
+It must print `None` for the timeout. Any number is shorter than `LAN_WAIT_S`
+and will break the `/chat` path even if the worker looks healthy.
+
 **Every answer is "Sorry, I couldn't come up with an answer for that."** The
 worker is running but generation is failing. `warm()` logs `failed to warm
 model` and returns `False`, which nothing checks, so the worker still reports

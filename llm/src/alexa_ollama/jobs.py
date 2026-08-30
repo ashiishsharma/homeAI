@@ -47,7 +47,29 @@ class JobStore:
     def __init__(self, settings: Settings, client: redis.Redis | None = None) -> None:
         self._s = settings
         # redis-py connects lazily, so constructing this touches no network.
-        self._redis = client or redis.Redis.from_url(settings.redis_url, decode_responses=True)
+        self._redis = client or redis.Redis.from_url(
+            settings.redis_url,
+            decode_responses=True,
+            # Every read here is a blocking one -- BRPOP and BLPOP hold the
+            # socket open for as long as the command's own timeout, which
+            # runs to lan_wait_s (300s) on the /chat path. A client-side
+            # socket timeout must therefore not apply at all.
+            #
+            # This is not the redis-py default. Version 8 sets
+            # DEFAULT_SOCKET_TIMEOUT to 5s, and from_url leaves the key out
+            # of connection_kwargs entirely, so Connection.__init__ supplies
+            # it. With queue_poll_s also 5s the worker's BRPOP lost that
+            # race on every single poll, and a perfectly healthy Redis
+            # looked permanently unreachable. Passing it explicitly is also
+            # version-proof: it was the default on redis-py 5, where this
+            # code was written.
+            socket_timeout=None,
+            # A dead peer still has to be noticed, which is what the socket
+            # timeout would otherwise have done: bound the connect, and let
+            # TCP keepalive catch a connection that dies mid-block.
+            socket_connect_timeout=5,
+            socket_keepalive=True,
+        )
 
     def ping(self) -> bool:
         try:

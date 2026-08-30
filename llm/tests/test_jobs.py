@@ -1,4 +1,18 @@
+from alexa_ollama.config import Settings
 from alexa_ollama.jobs import JobStore
+
+
+def test_blocking_reads_are_not_cut_short_by_a_socket_timeout():
+    """Every read here is a blocking one, so no client-side socket timeout
+    may apply. redis-py 8 defaults it to 5s and from_url lets that default
+    through; with queue_poll_s also 5s the worker's BRPOP lost the race on
+    every poll and a healthy Redis looked permanently unreachable."""
+    store = JobStore(Settings())
+    # Lazy: builds the connection object without opening a socket.
+    connection = store._redis.connection_pool.make_connection()
+
+    assert connection.socket_timeout is None
+    assert connection.socket_connect_timeout == 5
 
 
 def test_submit_then_take_round_trips_the_job(store: JobStore):

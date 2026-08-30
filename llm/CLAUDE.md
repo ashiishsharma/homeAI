@@ -106,6 +106,14 @@ Because the worker is on the host network it has no compose DNS, so it dials Red
 
 If that subnet ever clashes with something on the ZBook, change the `ipam` block **and** the worker's `REDIS_URL` together — they are a matched pair.
 
+### The client must have no socket timeout
+
+Every read this project makes is a blocking one: `BRPOP` in `take`, `BLPOP` in `collect`, the latter for as long as `lan_wait_s` (300s). A client-side socket timeout shorter than the command's own timeout aborts the read before the server ever answers, so `JobStore` passes `socket_timeout=None` explicitly.
+
+**This is not the library default and must not be dropped.** redis-py 8 sets `DEFAULT_SOCKET_TIMEOUT` to 5s, and `from_url` omits the key from `connection_kwargs`, so `Connection.__init__` supplies it. With `queue_poll_s` also at 5s, the worker's `BRPOP` and the client's socket deadline expired together and the client lost every time — a completely healthy Redis presented as `TimeoutError: Timeout reading from socket` on every poll, forever. It cost a deployment. `redis-cli ping` kept working throughout, because `PING` returns instantly and never approaches the timeout; that divergence is the tell.
+
+Passing it explicitly is also version-proof, since `None` was the default on redis-py 5, which this code was written against. `socket_connect_timeout` and `socket_keepalive` are set alongside it so a genuinely dead peer is still detected — that being the job the socket timeout would otherwise have done.
+
 ## State Lives in Redis, Not Session Attributes
 
 History, queued jobs, and completed answers are all keyed in Redis with TTLs. Alexa session attributes hold only small scalars — `pending_job`, `pending_utterance`, `answer_job`, `chunk_index`. This is deliberate: a long answer or a few turns of history in session attributes would push the Alexa response past its size limit. Keep large values out of session attributes.
