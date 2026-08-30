@@ -88,9 +88,16 @@ class Settings(BaseSettings):
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
 
     @property
-    def keep_alive(self) -> str:
-        """Pin the model in VRAM; a cold load costs more than a whole turn."""
-        return "-1"
+    def keep_alive(self) -> int:
+        """Pin the model in VRAM; a cold load costs more than a whole turn.
+
+        Must stay a JSON *number*. Ollama decodes this field into a Go
+        duration: a number is read as seconds, and any negative value means
+        "never evict". A string goes through time.ParseDuration instead,
+        which rejects "-1" outright for having no unit -- the whole request
+        then fails with 400 and the model is never loaded at all.
+        """
+        return -1
 
 
 @lru_cache(maxsize=1)

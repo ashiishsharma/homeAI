@@ -8,7 +8,10 @@ only cause VRAM spill.
 import logging
 import signal
 import sys
+import time
 from types import FrameType
+
+import redis
 
 from .agent import Agent
 from .config import get_settings
@@ -42,16 +45,34 @@ def main() -> int:
     log.info("worker ready, waiting for jobs")
 
     while _running:
-        job = store.take(timeout_s=settings.queue_poll_s)
+        try:
+            job = store.take(timeout_s=settings.queue_poll_s)
+        except redis.RedisError:
+            # Never die on a queue error. Exiting would restart the container
+            # and reload the model from cold, which costs far more than the
+            # outage itself -- and under `restart: unless-stopped` a Redis
+            # problem becomes an endless restart loop that holds no warmed
+            # model at all. Wait and try again instead.
+            log.exception("queue unreachable, retrying in %ss", settings.queue_poll_s)
+            time.sleep(settings.queue_poll_s)
+            continue
+
         if job is None:
             continue
+
         try:
             answer = agent.answer(job.utterance, job.history)
         except Exception:
             log.exception("job %s failed", job.id)
             answer = FALLBACK
-        # Always publish: a turn waiting on this job must never hang.
-        store.publish(job.id, answer)
+
+        try:
+            # Always publish: a turn waiting on this job must never hang.
+            store.publish(job.id, answer)
+        except redis.RedisError:
+            # The turn waiting on this answer will fall back to "still
+            # working"; losing one answer beats losing the warmed model.
+            log.exception("could not publish answer for job %s", job.id)
 
     log.info("worker stopped")
     return 0

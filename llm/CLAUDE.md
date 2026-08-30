@@ -68,6 +68,7 @@ Consequences worth preserving:
 - **Long answers are chunked, not truncated.** Alexa rejects a response over 8000 characters of speech, so `split_for_speech` breaks the answer on sentence boundaries and `ContinueIntent` speaks the rest across turns. Two tests pin this and must keep passing: `test_long_answer_is_delivered_in_full_across_turns`, and `test_full_length_answer_is_delivered_verbatim_at_production_settings`, which drives a 25 000-character answer through real dispatch at the real 6000-char chunk size and asserts the spoken pieces reassemble into the exact original.
 - **A new question supersedes a pending one** (`store.discard`), so a slow answer can't surface later attached to the wrong prompt.
 - **Exactly one worker.** The GPU has room for one model and one KV cache, matching `OLLAMA_NUM_PARALLEL=1`. Scaling the worker up would only cause VRAM spill.
+- **The worker never exits on a queue error.** It holds the only warmed copy of the model, so dying is the expensive option: the restart reloads gigabytes from cold, and under `restart: unless-stopped` an unreachable Redis becomes an endless restart loop serving nothing. `take()` and `publish()` are both guarded, and the loop waits `queue_poll_s` and retries. `tests/test_worker.py` pins this.
 
 ### The only four things that can shorten an answer
 
@@ -122,6 +123,10 @@ Budget for weights *plus* KV cache: a ~3B model at Q4_K_M (~2.0 GB) leaves room 
 **Ollama will spill even when the model fits, so `num_gpu` is set to 99.** Measured on the ZBook: left to its own estimator, Ollama put 22% of `llama3.2:3b` on the CPU while 1.3 GB of VRAM sat unused. The estimator is conservative because this GPU also drives a display. Asking for every layer takes it to `100% GPU` with room to spare. This is why a bare `ollama run llama3.2:3b` shows a CPU/GPU split while the worker does not — the split is the default, not a fault, and only the worker sends the option. If the model is ever changed for a larger one, this is the first setting to reconsider, since it now overrides Ollama's own fitting judgement.
 
 The model is pinned resident rather than loaded per request: `keep_alive` is `-1` on every call, and the worker calls `client.warm()` at startup so the first real question doesn't pay the load cost — which on this hardware exceeds an entire Alexa turn. The cost of pinning is that the VRAM budget above is occupied continuously, which is the intended trade.
+
+**`keep_alive` must serialise as a JSON number, never a string.** Ollama decodes it into a Go duration: a number is seconds, and any negative value means "never evict". A string takes the `time.ParseDuration` branch instead, which rejects `"-1"` for having no unit — and the whole request then fails with **400 Bad Request**, so the model never loads. This cost a deployment: `warm()` returns `False` on the 400 but nothing checks it, so the worker logged `failed to warm model`, announced `worker ready`, and answered every question with the fallback string. Because `respx` fakes Ollama, the tests could not see it; `test_keep_alive_is_a_number_not_a_string` now pins the type deliberately.
+
+The same trap applies to any other duration Ollama accepts. If you add one, send a number or a properly united string like `"10m"` — never a bare numeric string.
 
 Pascal caveats: no bf16, no meaningful flash-attention benefit. The 580 driver branch is the last NVIDIA line carrying Pascal forward; verify GPU offload still works before accepting a driver upgrade.
 

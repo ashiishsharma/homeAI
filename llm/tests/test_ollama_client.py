@@ -91,7 +91,24 @@ def test_generation_is_uncapped_by_default():
 
     payload = json.loads(route.calls[0].request.content)
     assert payload["options"]["num_predict"] == -1
-    assert payload["keep_alive"] == "-1"
+    assert payload["keep_alive"] == -1
+
+
+@respx.mock
+def test_keep_alive_is_a_number_not_a_string():
+    """Ollama decodes keep_alive as a Go duration. A JSON number is read as
+    seconds, and any negative value means "never evict". A string goes
+    through time.ParseDuration instead, which rejects "-1" for having no
+    unit -- the request then fails with 400 and the model never loads at
+    all. Quoting this value silently disables the entire service."""
+    route = respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(200, content=chunk("x", done=True))
+    )
+    OllamaClient(Settings()).stream_chat([{"role": "user", "content": "hi"}], Deadline(5.0))
+
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["keep_alive"] == -1
+    assert not isinstance(payload["keep_alive"], str)
 
 
 @respx.mock

@@ -307,6 +307,21 @@ project's Redis publishes no port at all, since the ZBook runs other Redis
 instances and the worker connecting to one of those would look like jobs
 silently vanishing.
 
+**The worker container restarts in a loop.** Read the traceback, not just the
+last line — there are usually two independent faults stacked up. A
+`redis.exceptions.TimeoutError` or `ConnectionError` out of `store.take()` is
+the queue: the worker is on the host network and dials `172.28.0.10` literally,
+so check that address is reachable from the host. A `400 Bad Request` from
+`/api/chat` is Ollama rejecting the payload — historically caused by
+`keep_alive` being sent as a string. The worker no longer dies on queue errors,
+so a restart loop now means something the loop cannot catch.
+
+**Every answer is "Sorry, I couldn't come up with an answer for that."** The
+worker is running but generation is failing. `warm()` logs `failed to warm
+model` and returns `False`, which nothing checks, so the worker still reports
+`worker ready` — that line does not mean the model loaded. Look above it for
+the warm-up traceback.
+
 **Alexa says the skill is unresponsive.** Distinguish two cases: if `/chat`
 works but Alexa doesn't, the problem is the tunnel, the endpoint URL or the
 token. If `/chat` also fails, it is the worker or Ollama.
