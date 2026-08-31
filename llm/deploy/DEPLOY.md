@@ -303,8 +303,11 @@ unsigned body — exactly the intended behaviour of the two gates.
   because `what is {query}` is a ChatIntent sample; it would be rejected if
   that sample were removed.
 
-  The two icons are required before the *Distribution* page will save. Any
-  108x108 and 512x512 PNG will do for a private skill.
+  The two icons are required before the *Distribution* page will save.
+  `alexa/icon-108.png` and `alexa/icon-512.png` are committed for exactly
+  this, and are uploaded through the console rather than referenced by URL —
+  Amazon hosts them and fills in the manifest's icon URIs itself. They are
+  plain placeholders, so replace them whenever you want something better.
 
 - *Test*: enable testing in **Development**, then say
   *"open home ai"* followed by a question.
