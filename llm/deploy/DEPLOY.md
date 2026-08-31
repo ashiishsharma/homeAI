@@ -389,6 +389,21 @@ model` and returns `False`, which nothing checks, so the worker still reports
 `worker ready` — that line does not mean the model loaded. Look above it for
 the warm-up traceback.
 
+**A new intent does nothing, and Alexa says "Sorry, I didn't catch that."**
+Code and the interaction model deploy by entirely different routes, and this is
+the one failure where that matters. `git pull` plus `docker compose up -d
+--build` ships the handler; it does nothing whatsoever for the model. Until
+`alexa/interaction-model.json` has been pasted into the console's JSON Editor
+and **Build Model** has *finished*, Alexa cannot match the new intent, so the
+utterance falls through to `AMAZON.FallbackIntent` — which speaks the same line
+an empty slot would, giving you no hint that the model is the problem.
+
+Rebuild **per locale**: building `en-US` changes nothing for a device set to
+`en-IN`. The Skill I/O panel settles it, since `request.intent.name` reads
+`AMAZON.FallbackIntent` while the model is stale and the real intent name once
+the rebuild lands. This is what broke `AMAZON.StartOverIntent` when it was
+added, with the code already correctly deployed.
+
 **Alexa says the skill is unresponsive.** Distinguish two cases: if `/chat`
 works but Alexa doesn't, the problem is the tunnel, the endpoint URL or the
 token. If `/chat` also fails, it is the worker or Ollama.
