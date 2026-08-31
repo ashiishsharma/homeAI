@@ -10,14 +10,25 @@
 # The api service publishes port 8080 on the host. cloudflared reaches it
 # through the host, not by container name — the two share no network.
 #
-# From inside a container, the host is the docker bridge gateway, normally
-# 172.17.0.1. Confirm it for the cloudflared container with:
+# Which host address to use depends on cloudflared's network mode. Check it
+# from the host, not from inside the container: the cloudflared image is
+# minimal and ships without `ip`, and often without a shell, so
+# `docker exec <cloudflared> ip route` returns nothing useful.
 #
-#     docker exec <cloudflared-container> ip route | awk '/default/ {print $3}'
+#     docker inspect <cloudflared-container> --format '{{.HostConfig.NetworkMode}}'
 #
-# and use that address below. The ZBook's LAN IP works too. What does NOT
-# work is 127.0.0.1 or localhost: inside the container that is the container
-# itself, not the host.
+#   - "host": cloudflared shares the host's network namespace, so
+#     http://localhost:8080 works. If the config already addresses other
+#     host services as localhost, this is the mode it is in.
+#
+#   - anything else: it needs the docker bridge gateway, normally
+#     172.17.0.1. Here 127.0.0.1 and localhost do NOT work — inside a
+#     bridged container they are the container itself, not the host.
+#
+#         docker inspect <cloudflared-container> \
+#           --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{"\n"}}{{end}}'
+#
+# The ZBook's LAN IP works under either mode and is the robust fallback.
 #
 # ---------------------------------------------------------------------------
 # 2. Hostname
@@ -62,16 +73,24 @@
 
 ingress:
   - hostname: alexa.example.com
-    # Only the skill endpoint is exposed. Ollama's own API is never published:
-    # it has no authentication of its own, so an ingress rule reaching
-    # :11434 would hand anyone on the internet free use of the GPU.
+    # Only the skill endpoint is exposed, and the path rule is what does it.
+    # Drop the path and the whole API goes public, including
+    # POST /chat/<token> — which is gated by the token alone, with no Amazon
+    # signature check, because a LAN caller cannot produce one. That weaker
+    # gate exists for the trusted LAN and must not be internet-reachable.
+    #
+    # Ollama's own API is never published either: it has no authentication
+    # of its own, so an ingress rule reaching :11434 would hand anyone on
+    # the internet free use of the GPU.
     #
     # The token is validated by the app, in constant time, so it is kept out
     # of this file. To reject bad tokens at the edge instead, substitute the
     # literal value: path: ^/alexa/<ENDPOINT_TOKEN>$ — at the cost of having
     # the secret in two places to rotate.
     path: ^/alexa/[A-Za-z0-9_-]+$
-    service: http://172.17.0.1:8080
+    # localhost under host networking; the bridge gateway (172.17.0.1) or the
+    # ZBook's LAN IP otherwise. See the network-mode note above.
+    service: http://localhost:8080
 
   # ...the existing rules stay here, and the catch-all stays last:
   # - service: http_status:404

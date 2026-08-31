@@ -209,18 +209,34 @@ ZBook with its own config and other ingress rules. The rule in
 `deploy/cloudflared-ingress.yml` is a fragment to merge, not a config to
 deploy.
 
-Find the container and the host address it should dial:
+Find the container, its config file, and — the part that decides the address —
+its network mode:
 
 ```bash
 docker ps                                    # the cloudflared container's name
-docker exec <cloudflared> ip route | awk '/default/ {print $3}'   # usually 172.17.0.1
+docker inspect <cloudflared> --format '{{.HostConfig.NetworkMode}}'
 docker inspect <cloudflared> --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'
 ```
 
-That last command locates the config file on the host. The two containers share
-no Docker network by deliberate choice, so cloudflared reaches the API through
-the **published host port** — `127.0.0.1` would be the cloudflared container
-itself, not the host, and will not work.
+Query all of this from the host with `docker inspect`, not from inside the
+container: the cloudflared image is minimal and ships without `ip`, and often
+without a shell, so `docker exec <cloudflared> ip route` returns nothing useful.
+
+The network mode determines what address the rule should point at:
+
+- **`host`** — cloudflared shares the host's network namespace, so
+  `http://localhost:8080` works and matches how any other host service in that
+  config is already addressed.
+- **anything else** — it needs the docker bridge gateway, normally
+  `172.17.0.1`. `127.0.0.1` will *not* work: inside a bridged container that is
+  the container itself, not the host.
+
+  ```bash
+  docker inspect <cloudflared> --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{"\n"}}{{end}}'
+  ```
+
+The ZBook's LAN IP works under either mode and is the robust fallback, since
+`api` publishes on all interfaces by design.
 
 Merge into that config's `ingress:` list, **above the final catch-all** (rules
 match top-down; anything after `service: http_status:404` is unreachable):
@@ -228,11 +244,16 @@ match top-down; anything after `service: http_status:404` is unreachable):
 ```yaml
   - hostname: alexa.example.com          # your real hostname
     path: ^/alexa/[A-Za-z0-9_-]+$
-    service: http://172.17.0.1:8080      # the gateway address found above
+    service: http://localhost:8080       # or the gateway address, per above
 ```
 
-Only `/alexa` is exposed. Never add a rule reaching `:11434` — that would hand
-anyone on the internet free use of the GPU.
+**The `path` line is load-bearing.** Without it the whole API is on the
+internet, including `POST /chat/<token>` — which is gated by the token alone,
+with no Amazon signature check, because a LAN caller cannot produce one. That
+weaker gate is meant for the trusted LAN and must not be publicly reachable.
+The regex admits `/alexa/<token>` and nothing else; everything else on that
+hostname falls through to the catch-all. Never add a rule reaching `:11434`
+either — that would hand anyone on the internet free use of the GPU.
 
 ```bash
 cloudflared tunnel route dns <existing-tunnel-name> alexa.example.com
@@ -243,10 +264,16 @@ Verify through the tunnel from anywhere:
 
 ```bash
 # wrong token -> 404, indistinguishable from a path that doesn't exist
-curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' https://alexa.example.com/alexa/wrong
+curl -s -o /dev/null -w 'wrong token: %{http_code}\n' -X POST -d '{}' \
+  https://alexa.example.com/alexa/wrong
 
 # right token, unsigned body -> 400
-curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' https://alexa.example.com/alexa/<token>
+curl -s -o /dev/null -w 'real token:  %{http_code}\n' -X POST -d '{}' \
+  https://alexa.example.com/alexa/<token>
+
+# the LAN-only route must NOT be exposed -> 404
+curl -s -o /dev/null -w 'chat blocked: %{http_code}\n' -X POST -d '{}' \
+  https://alexa.example.com/chat/<token>
 ```
 
 **The 400 is the success signal.** It means the tunnel reached the service, the
@@ -262,9 +289,12 @@ unsigned body — exactly the intended behaviour of the two gates.
   select *"My development endpoint is a sub-domain of a domain that has a
   wildcard certificate from a certificate authority"*.
 - *Test*: enable testing in **Development**, then say
-  *"open my assistant"* followed by a question.
+  *"open home ai"* followed by a question.
 
-The invocation name is `my assistant`, set in the interaction model.
+The invocation name is `home ai`, set in the interaction model. If Alexa
+mishears it as a word rather than two letters, try `home a. i.` instead —
+Amazon's convention is that an abbreviation meant to be spoken letter by letter
+carries periods. Changing it means re-uploading the model and rebuilding.
 
 Expected first-run behaviour: a question that takes longer than `FIRST_WAIT_S`
 (5.5s) answers with *"I'm still working on that. Say continue when you're
