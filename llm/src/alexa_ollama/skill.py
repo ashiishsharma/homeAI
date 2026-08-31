@@ -23,7 +23,10 @@ log = logging.getLogger(__name__)
 
 WELCOME = "Hi, what would you like to ask?"
 REPROMPT = "What else would you like to know?"
-HELP = "Ask me anything and I'll answer. Say stop when you're done."
+HELP = (
+    "Ask me anything and I'll answer. I remember what we were talking about, "
+    "so say start over to forget it. Say stop when you're done."
+)
 GOODBYE = "Goodbye."
 UNCLEAR = "Sorry, I didn't catch that. What would you like to ask?"
 ERROR = "Sorry, something went wrong on my end. Try again in a moment."
@@ -31,6 +34,7 @@ THINKING = "Let me think about that."
 STILL_THINKING = "I'm still working on that. Say continue when you're ready."
 NOTHING_PENDING = "I don't have anything pending. What would you like to ask?"
 MORE_TO_COME = "Say continue to hear the rest."
+FORGOTTEN = "Okay, I've forgotten what we were talking about. What would you like to ask?"
 
 PENDING_JOB_KEY = "pending_job"
 PENDING_UTTERANCE_KEY = "pending_utterance"
@@ -40,6 +44,28 @@ CHUNK_INDEX_KEY = "chunk_index"
 
 def _session_id(handler_input: HandlerInput) -> str:
     return handler_input.request_envelope.session.session_id
+
+
+def _history_key(handler_input: HandlerInput) -> str:
+    """Key conversation history by user, not by session.
+
+    Alexa mints a fresh session id on every invocation, so history keyed by
+    it could never outlive a single conversation: saying "open home ai"
+    again always started from nothing, however recently you had been
+    talking. The user id is stable across sessions for this skill, so a
+    follow-up still finds its context after a session has closed and been
+    reopened.
+
+    ``history_ttl_s`` is what bounds this now rather than the session
+    lifetime, so that is the knob for how long the assistant remembers.
+    """
+    envelope = handler_input.request_envelope
+    for holder in (getattr(envelope.context, "system", None), envelope.session):
+        user_id = getattr(getattr(holder, "user", None), "user_id", None)
+        if user_id:
+            return user_id
+    # Degrade to per-session rather than risk pooling two users' history.
+    return _session_id(handler_input)
 
 
 def _slot_value(handler_input: HandlerInput, name: str) -> str | None:
@@ -89,12 +115,12 @@ def _deliver(handler_input: HandlerInput, store: JobStore, settings: Settings, w
         # so the next turn picks it up wherever it got to.
         return handler_input.response_builder.speak(STILL_THINKING).ask(STILL_THINKING).response
 
-    session_id = _session_id(handler_input)
-    history = store.load_history(session_id) + [
+    history_key = _history_key(handler_input)
+    history = store.load_history(history_key) + [
         {"role": "user", "content": utterance},
         {"role": "assistant", "content": answer},
     ]
-    store.save_history(session_id, trim_history(history, settings.history_turns))
+    store.save_history(history_key, trim_history(history, settings.history_turns))
 
     attributes[PENDING_JOB_KEY] = None
     attributes[PENDING_UTTERANCE_KEY] = None
@@ -116,6 +142,10 @@ class LaunchHandler(AbstractRequestHandler):
         return is_request_type("LaunchRequest")(handler_input)
 
     def handle(self, handler_input: HandlerInput):
+        # Per-session scratch state is reset, but conversation history is
+        # deliberately NOT: it is keyed by user and outlives the session, so
+        # reopening the skill resumes rather than starts over. Say "start
+        # over" to forget it, or let history_ttl_s expire.
         handler_input.attributes_manager.session_attributes.update(
             {
                 PENDING_JOB_KEY: None,
@@ -124,7 +154,6 @@ class LaunchHandler(AbstractRequestHandler):
                 CHUNK_INDEX_KEY: 0,
             }
         )
-        self._store.clear_history(_session_id(handler_input))
         return handler_input.response_builder.speak(WELCOME).ask(REPROMPT).response
 
 
@@ -151,7 +180,7 @@ class ChatHandler(AbstractRequestHandler):
         attributes[ANSWER_JOB_KEY] = None
         attributes[CHUNK_INDEX_KEY] = 0
 
-        history = self._store.load_history(_session_id(handler_input))
+        history = self._store.load_history(_history_key(handler_input))
         job_id = self._store.submit(utterance, history)
         attributes[PENDING_JOB_KEY] = job_id
         attributes[PENDING_UTTERANCE_KEY] = utterance
@@ -191,6 +220,39 @@ class ContinueHandler(AbstractRequestHandler):
             return _deliver(handler_input, self._store, self._s, self._s.followup_wait_s)
 
         return handler_input.response_builder.speak(NOTHING_PENDING).ask(REPROMPT).response
+
+
+class StartOverHandler(AbstractRequestHandler):
+    """Forget the conversation so far, without ending the session.
+
+    Needed because history now outlives the session. Without an explicit way
+    to clear it, one bad exchange would follow the user into every later
+    conversation until ``history_ttl_s`` expired.
+    """
+
+    def __init__(self, store: JobStore) -> None:
+        self._store = store
+
+    def can_handle(self, handler_input: HandlerInput) -> bool:
+        return is_intent_name("AMAZON.StartOverIntent")(handler_input)
+
+    def handle(self, handler_input: HandlerInput):
+        self._store.clear_history(_history_key(handler_input))
+
+        attributes = handler_input.attributes_manager.session_attributes
+        pending = attributes.get(PENDING_JOB_KEY)
+        if pending:
+            # Or the abandoned question's answer could still surface later.
+            self._store.discard(pending)
+        attributes.update(
+            {
+                PENDING_JOB_KEY: None,
+                PENDING_UTTERANCE_KEY: None,
+                ANSWER_JOB_KEY: None,
+                CHUNK_INDEX_KEY: 0,
+            }
+        )
+        return handler_input.response_builder.speak(FORGOTTEN).ask(REPROMPT).response
 
 
 class HelpHandler(AbstractRequestHandler):
@@ -246,6 +308,7 @@ def build_skill(settings: Settings, store: JobStore):
     builder.add_request_handler(LaunchHandler(store))
     builder.add_request_handler(ChatHandler(store, settings))
     builder.add_request_handler(ContinueHandler(store, settings))
+    builder.add_request_handler(StartOverHandler(store))
     builder.add_request_handler(HelpHandler())
     builder.add_request_handler(StopHandler())
     builder.add_request_handler(FallbackHandler())

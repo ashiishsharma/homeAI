@@ -10,6 +10,7 @@ from ask_sdk_model import RequestEnvelope
 
 from alexa_ollama.jobs import JobStore
 from alexa_ollama.skill import (
+    FORGOTTEN,
     MORE_TO_COME,
     NOTHING_PENDING,
     STILL_THINKING,
@@ -21,31 +22,57 @@ SERIALIZER = DefaultSerializer()
 SESSION_ID = "sess-1"
 
 
-def _envelope(request: dict, attributes: dict | None = None) -> dict:
+def _envelope(
+    request: dict,
+    attributes: dict | None = None,
+    session_id: str = SESSION_ID,
+    user_id: str = "user-1",
+) -> dict:
     return {
         "version": "1.0",
         "session": {
             "new": False,
-            "sessionId": SESSION_ID,
+            "sessionId": session_id,
             "application": {"applicationId": "app"},
             "attributes": attributes or {},
-            "user": {"userId": "user-1"},
+            "user": {"userId": user_id},
         },
         "context": {
             "System": {
                 "application": {"applicationId": "app"},
-                "user": {"userId": "user-1"},
+                "user": {"userId": user_id},
             }
         },
         "request": request,
     }
 
 
-def launch() -> dict:
-    return _envelope({"type": "LaunchRequest", "requestId": "r0", "locale": "en-GB"})
+def launch(session_id: str = SESSION_ID, user_id: str = "user-1") -> dict:
+    return _envelope(
+        {"type": "LaunchRequest", "requestId": "r0", "locale": "en-GB"},
+        session_id=session_id,
+        user_id=user_id,
+    )
 
 
-def chat(query: str, attributes: dict | None = None) -> dict:
+def start_over(attributes: dict | None = None) -> dict:
+    return _envelope(
+        {
+            "type": "IntentRequest",
+            "requestId": "r3",
+            "locale": "en-GB",
+            "intent": {"name": "AMAZON.StartOverIntent", "slots": {}},
+        },
+        attributes,
+    )
+
+
+def chat(
+    query: str,
+    attributes: dict | None = None,
+    session_id: str = SESSION_ID,
+    user_id: str = "user-1",
+) -> dict:
     return _envelope(
         {
             "type": "IntentRequest",
@@ -65,6 +92,8 @@ def chat(query: str, attributes: dict | None = None) -> dict:
             },
         },
         attributes,
+        session_id=session_id,
+        user_id=user_id,
     )
 
 
@@ -114,6 +143,55 @@ def fake_worker(store: JobStore, answer: str) -> threading.Thread:
 
 def test_launch_greets_and_opens_the_session(skill):
     assert invoke(skill, launch()).speech == WELCOME
+
+
+def test_history_outlives_the_session(skill, store):
+    """Alexa mints a fresh session id on every invocation, so history keyed
+    by it could never survive one conversation -- "open home ai" always
+    started from nothing. Keyed by user, reopening resumes instead."""
+    worker = fake_worker(store, "Boil it for seven minutes.")
+    invoke(skill, chat("how long should I boil an egg", session_id="sess-1"))
+    worker.join(timeout=2)
+
+    # A brand new session, exactly what saying "open home ai" again produces.
+    invoke(skill, launch(session_id="sess-2"))
+    invoke(skill, chat("and for a soft yolk", session_id="sess-2"))
+
+    queued = store.take(timeout_s=1)
+    assert queued is not None
+    assert [m["content"] for m in queued.history] == [
+        "how long should I boil an egg",
+        "Boil it for seven minutes.",
+    ]
+
+
+def test_history_is_not_shared_between_users(skill, store):
+    """The key is per user, so one Echo household member's conversation must
+    not leak into another's."""
+    worker = fake_worker(store, "Boil it for seven minutes.")
+    invoke(skill, chat("how long should I boil an egg", user_id="user-1"))
+    worker.join(timeout=2)
+
+    invoke(skill, chat("and for a soft yolk", user_id="user-2"))
+
+    queued = store.take(timeout_s=1)
+    assert queued is not None
+    assert queued.history == []
+
+
+def test_start_over_forgets_the_conversation(skill, store):
+    """History outliving the session needs an escape hatch, or one bad
+    exchange follows the user until history_ttl_s expires."""
+    worker = fake_worker(store, "Boil it for seven minutes.")
+    invoke(skill, chat("how long should I boil an egg"))
+    worker.join(timeout=2)
+
+    assert invoke(skill, start_over()).speech == FORGOTTEN
+
+    invoke(skill, chat("and for a soft yolk"))
+    queued = store.take(timeout_s=1)
+    assert queued is not None
+    assert queued.history == []
 
 
 def test_answer_ready_in_time_is_spoken_on_the_same_turn(skill, store):

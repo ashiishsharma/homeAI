@@ -118,6 +118,10 @@ Passing it explicitly is also version-proof, since `None` was the default on red
 
 History, queued jobs, and completed answers are all keyed in Redis with TTLs. Alexa session attributes hold only small scalars — `pending_job`, `pending_utterance`, `answer_job`, `chunk_index`. This is deliberate: a long answer or a few turns of history in session attributes would push the Alexa response past its size limit. Keep large values out of session attributes.
 
+**History is keyed by user id, not session id.** Alexa mints a fresh session id on every invocation, so history keyed by it could not survive a single conversation — saying "open home ai" again always began from nothing, however recently you had been talking. Keyed by user it persists across sessions, bounded by `history_ttl_s` (1 hour) rather than by the session lifetime, so that TTL is now the knob for how long the assistant remembers. `_history_key` falls back to the session id if no user id is present, which pools nothing: better to lose continuity than to merge two people's conversations.
+
+That persistence is why `AMAZON.StartOverIntent` exists. `LaunchHandler` deliberately does **not** clear history any more, so without an explicit way to forget, one bad exchange would follow the user into every later conversation until the TTL expired. Per-session scratch state is still reset on launch; only history survives.
+
 Those four keys are the whole cross-turn state machine, and the split between the first two and the last two is the thing to understand: `pending_job` means *an answer is still being generated* and `answer_job` means *an answer exists and is partly spoken*. `ContinueIntent` checks them in that order — speak the next chunk if there is one, otherwise collect a job still running, otherwise say nothing is pending. `pending_utterance` is carried only so the user's question can be written into history alongside the answer, which arrives a turn or more later.
 
 ## Target Hardware (the ZBook)
@@ -174,5 +178,6 @@ Details that matter if you touch this:
 
   The consequence is that the sample list *is* the set of ways a question can be asked, and anything outside it falls to `AMAZON.FallbackIntent` and answers "Sorry, I didn't catch that". With only the handful of imperative carriers this started with, an ordinary question like "what is the capital of France" matched nothing at all, since no sample began with "what is". The list now covers the common question openers — what/who/where/when/why/how/which, plus explain, define, look up and friends — and should grow whenever a natural phrasing is found to miss. Note the failure is indistinguishable, by ear, from an empty slot: only the console's Skill I/O panel tells you whether `ChatIntent` or `AMAZON.FallbackIntent` was matched.
 - `ContinueIntent` (plus `AMAZON.YesIntent`) is what makes deferral and chunking work. Removing it would strand any answer that misses its wait window.
+- `AMAZON.StartOverIntent` is the only way to clear conversation history, which now outlives the session. Removing it would leave the TTL as the sole escape from a conversation that has gone wrong.
 
 `skill._slot_value` reads both the modern `slotValue` field and the legacy `value`, so a change on Amazon's side can't silently turn every question into "I didn't catch that".

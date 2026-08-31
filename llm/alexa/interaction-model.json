@@ -74,6 +74,10 @@
           "samples": []
         },
         {
+          "name": "AMAZON.StartOverIntent",
+          "samples": []
+        },
+        {
           "name": "AMAZON.HelpIntent",
           "samples": []
         },
