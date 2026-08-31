@@ -171,6 +171,8 @@ Details that matter if you touch this:
 `alexa/interaction-model.json` must be uploaded in the developer console; no code here deploys it. Two constraints shaped it:
 
 - `ChatIntent` uses an `AMAZON.SearchQuery` slot, which **cannot take a bare `{query}` sample** — it requires a carrier phrase, hence "ask {query}", "tell me {query}". A genuine constraint of the slot type, not a style choice.
+
+  The consequence is that the sample list *is* the set of ways a question can be asked, and anything outside it falls to `AMAZON.FallbackIntent` and answers "Sorry, I didn't catch that". With only the handful of imperative carriers this started with, an ordinary question like "what is the capital of France" matched nothing at all, since no sample began with "what is". The list now covers the common question openers — what/who/where/when/why/how/which, plus explain, define, look up and friends — and should grow whenever a natural phrasing is found to miss. Note the failure is indistinguishable, by ear, from an empty slot: only the console's Skill I/O panel tells you whether `ChatIntent` or `AMAZON.FallbackIntent` was matched.
 - `ContinueIntent` (plus `AMAZON.YesIntent`) is what makes deferral and chunking work. Removing it would strand any answer that misses its wait window.
 
 `skill._slot_value` reads both the modern `slotValue` field and the legacy `value`, so a change on Amazon's side can't silently turn every question into "I didn't catch that".
