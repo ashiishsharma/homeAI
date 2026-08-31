@@ -288,6 +288,24 @@ unsigned body — exactly the intended behaviour of the two gates.
   `https://alexa.example.com/alexa/<ENDPOINT_TOKEN>`, and for the certificate
   select *"My development endpoint is a sub-domain of a domain that has a
   wildcard certificate from a certificate authority"*.
+- *Distribution*: fill in the store listing, or the skill shows up in the
+  Alexa app's *Your Skills → Dev* tab with no description and no example
+  phrases. These fields live in the **skill manifest**, not the interaction
+  model, so uploading the model does not populate them. Copy the text from
+  `alexa/skill-manifest.example.json` — *One Sentence Description* from
+  `summary`, *Detailed Description* from `description`, and the three
+  *Example Phrases*. None of this is required to test a development skill,
+  which is why it starts blank.
+
+  Example phrases are validated: each must begin with the wake word and
+  invocation name, and the remainder must actually match a sample utterance
+  in the model. `Alexa, ask home ai what is the capital of France` works
+  because `what is {query}` is a ChatIntent sample; it would be rejected if
+  that sample were removed.
+
+  The two icons are required before the *Distribution* page will save. Any
+  108x108 and 512x512 PNG will do for a private skill.
+
 - *Test*: enable testing in **Development**, then say
   *"open home ai"* followed by a question.
 

@@ -1,0 +1,81 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "locales": {
+        "en-US": {
+          "name": "Home AI",
+          "summary": "Ask questions and get answers from a language model running on your own hardware. Nothing is sent to a hosted AI service.",
+          "description": "Home AI answers your questions using a large language model running entirely on hardware you own. Nothing you ask leaves your home network for a hosted AI service.\n\nAsk a question and Alexa reads back the answer. Because the model runs on local hardware rather than in a data centre, a longer answer can take more than a moment: Home AI will say it is still working, and you can say \"continue\" to hear the answer once it is ready. Long answers are read out across several turns, so say \"continue\" again for the rest.\n\nQuestions that depend on current information, such as today's weather, the latest news or a current price, trigger a web search first, so the answer is not limited to what the model already knew.\n\nFollow-up questions keep their context. Ask how long to boil an egg, then just ask \"and how long for a soft yolk?\". Say \"stop\" or \"cancel\" when you are done.",
+          "examplePhrases": [
+            "Alexa, open home ai",
+            "Alexa, ask home ai what is the capital of France",
+            "Alexa, ask home ai what is the weather today"
+          ],
+          "keywords": [
+            "assistant",
+            "questions",
+            "answers",
+            "self hosted",
+            "private",
+            "local",
+            "llm"
+          ],
+          "smallIconUri": "REPLACE_WITH_108x108_PNG_URL",
+          "largeIconUri": "REPLACE_WITH_512x512_PNG_URL"
+        },
+        "en-IN": {
+          "name": "Home AI",
+          "summary": "Ask questions and get answers from a language model running on your own hardware. Nothing is sent to a hosted AI service.",
+          "description": "Home AI answers your questions using a large language model running entirely on hardware you own. Nothing you ask leaves your home network for a hosted AI service.\n\nAsk a question and Alexa reads back the answer. Because the model runs on local hardware rather than in a data centre, a longer answer can take more than a moment: Home AI will say it is still working, and you can say \"continue\" to hear the answer once it is ready. Long answers are read out across several turns, so say \"continue\" again for the rest.\n\nQuestions that depend on current information, such as today's weather, the latest news or a current price, trigger a web search first, so the answer is not limited to what the model already knew.\n\nFollow-up questions keep their context. Ask how long to boil an egg, then just ask \"and how long for a soft yolk?\". Say \"stop\" or \"cancel\" when you are done.",
+          "examplePhrases": [
+            "Alexa, open home ai",
+            "Alexa, ask home ai what is the capital of India",
+            "Alexa, ask home ai what is the weather today"
+          ],
+          "keywords": [
+            "assistant",
+            "questions",
+            "answers",
+            "self hosted",
+            "private",
+            "local",
+            "llm"
+          ],
+          "smallIconUri": "REPLACE_WITH_108x108_PNG_URL",
+          "largeIconUri": "REPLACE_WITH_512x512_PNG_URL"
+        }
+      },
+      "isAvailableWorldwide": false,
+      "distributionCountries": [],
+      "distributionMode": "PRIVATE",
+      "category": "KNOWLEDGE_AND_TRIVIA",
+      "testingInstructions": "Personal, self-hosted skill. The endpoint runs on the developer's own hardware and is not intended for public certification."
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "https://REPLACE_WITH_YOUR_HOST/alexa/REPLACE_WITH_ENDPOINT_TOKEN",
+          "sslCertificateType": "Wildcard"
+        }
+      }
+    },
+    "privacyAndCompliance": {
+      "allowsPurchases": false,
+      "usesPersonalInfo": false,
+      "isChildDirected": false,
+      "isExportCompliant": true,
+      "containsAds": false,
+      "locales": {
+        "en-US": {
+          "privacyPolicyUrl": "",
+          "termsOfUseUrl": ""
+        },
+        "en-IN": {
+          "privacyPolicyUrl": "",
+          "termsOfUseUrl": ""
+        }
+      }
+    }
+  }
+}
