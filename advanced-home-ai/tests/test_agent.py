@@ -1,20 +1,22 @@
+import logging
+
 import pytest
 
 from advanced_home_ai.agent import Agent, trim_history
 from advanced_home_ai.config import Settings
+from advanced_home_ai.llm_client import Completion
 
 
 class StubClient:
-    """Records the prompt it was handed and replays a canned reply."""
+    """Records the prompt it was handed and replays a canned outcome."""
 
-    def __init__(self, reply: str = "An answer.", truncated: bool = False) -> None:
-        self.reply = reply
-        self.truncated = truncated
+    def __init__(self, reply: str = "An answer.", outcome: Completion | None = None) -> None:
+        self.outcome = outcome or Completion(reply, routed_via="groq/llama-3.3-70b")
         self.messages = None
 
-    def stream_chat(self, messages, deadline, num_predict=None):
+    def stream_chat(self, messages, deadline):
         self.messages = list(messages)
-        return self.reply, self.truncated
+        return self.outcome
 
 
 @pytest.fixture
@@ -73,6 +75,68 @@ def test_search_is_skipped_for_general_knowledge(monkeypatch):
     agent = Agent(Settings(search_enabled=True), StubClient())
 
     agent.answer("what is the capital of France", [])
+
+
+QUOTA_EXHAUSTED = Completion(
+    "Paris is",
+    failed=True,
+    reason="HTTP 429: All providers are rate limited",
+    fallback_trail="groq/llama-3.3-70b:429,cerebras/qwen-3:429",
+)
+
+
+def test_a_failed_request_is_spoken_as_the_service_being_unavailable(agent_settings):
+    """Not the generic "couldn't come up with an answer", which sounds like
+    the question was the problem; and never the partial text of a reply
+    that broke off."""
+    agent = Agent(agent_settings, StubClient(outcome=QUOTA_EXHAUSTED))
+
+    assert agent.answer("what is the capital of France", []) == (
+        "The AI service isn't available right now. Please try again in a little while."
+    )
+
+
+def test_a_failed_request_is_logged_as_a_failure_not_as_cut_short(agent_settings, caplog):
+    agent = Agent(agent_settings, StubClient(outcome=QUOTA_EXHAUSTED))
+
+    with caplog.at_level(logging.INFO):
+        agent.answer("what is the capital of France", [])
+
+    assert "CUT SHORT" not in caplog.text
+    assert "HTTP 429" in caplog.text
+    assert "groq/llama-3.3-70b:429,cerebras/qwen-3:429" in caplog.text
+
+
+def test_provider_output_cap_is_logged_as_such(agent_settings, caplog):
+    capped = Completion("A long answer that stops here. And then", truncated=True, reason="length")
+    agent = Agent(agent_settings, StubClient(outcome=capped))
+
+    with caplog.at_level(logging.INFO):
+        speech = agent.answer("explain everything", [])
+
+    assert speech == "A long answer that stops here."
+    assert "output cap" in caplog.text
+    assert "JOB_BUDGET_S" not in caplog.text
+
+
+def test_backstop_truncation_still_points_at_the_job_budget(agent_settings, caplog):
+    runaway = Completion("One. Two. Thr", truncated=True, reason="deadline")
+    agent = Agent(agent_settings, StubClient(outcome=runaway))
+
+    with caplog.at_level(logging.INFO):
+        speech = agent.answer("count forever", [])
+
+    assert speech == "One. Two."
+    assert "JOB_BUDGET_S" in caplog.text
+
+
+def test_the_answering_provider_is_logged(agent_settings, caplog):
+    agent = Agent(agent_settings, StubClient(reply="Paris."))
+
+    with caplog.at_level(logging.INFO):
+        agent.answer("what is the capital of France", [])
+
+    assert "groq/llama-3.3-70b" in caplog.text
 
 
 def test_trim_history_keeps_the_most_recent_exchanges():

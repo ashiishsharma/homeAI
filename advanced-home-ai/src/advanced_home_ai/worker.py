@@ -1,8 +1,9 @@
 """Worker entrypoint: drains the job queue and generates answers.
 
-Runs as its own container. Exactly one worker should run at a time — the GPU
-has room for a single model and a single KV cache, so concurrency here would
-only cause VRAM spill.
+Runs as its own container, and as exactly one. Answers come from FreeLLMAPI,
+so nothing local limits concurrency any more; one worker is kept because it
+is the simplest thing that serves one household, and because every request
+spends free-tier rate limits that a second worker would only burn faster.
 """
 
 import logging
@@ -16,7 +17,7 @@ import redis
 from .agent import Agent
 from .config import get_settings
 from .jobs import JobStore
-from .ollama_client import OllamaClient
+from .llm_client import LLMClient
 from .speech import FALLBACK
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -37,22 +38,26 @@ def main() -> int:
 
     settings = get_settings()
     store = JobStore(settings)
-    client = OllamaClient(settings)
+    client = LLMClient(settings)
     agent = Agent(settings, client)
 
-    # Pull the model into VRAM before the first question arrives.
-    client.warm()
-    log.info("worker ready, waiting for jobs")
+    if not settings.llm_api_key:
+        # Every request will be rejected with 401. Not a reason to exit --
+        # a restart can't fix configuration -- but it has to be unmissable.
+        log.error(
+            "LLM_API_KEY is not set: every question will fail. Copy the unified "
+            "key from the FreeLLMAPI dashboard's Keys page into .env."
+        )
+    log.info("worker ready, answering via %s (model %s)", settings.llm_url, settings.llm_model)
 
     while _running:
         try:
             job = store.take(timeout_s=settings.queue_poll_s)
         except redis.RedisError:
-            # Never die on a queue error. Exiting would restart the container
-            # and reload the model from cold, which costs far more than the
-            # outage itself -- and under `restart: unless-stopped` a Redis
-            # problem becomes an endless restart loop that holds no warmed
-            # model at all. Wait and try again instead.
+            # Never die on a queue error: under `restart: unless-stopped` a
+            # Redis problem would become an endless restart loop serving
+            # nothing, and a restart fixes nothing a wait wouldn't. Wait and
+            # try again instead.
             log.exception("queue unreachable, retrying in %ss", settings.queue_poll_s)
             time.sleep(settings.queue_poll_s)
             continue
@@ -71,7 +76,7 @@ def main() -> int:
             store.publish(job.id, answer)
         except redis.RedisError:
             # The turn waiting on this answer will fall back to "still
-            # working"; losing one answer beats losing the warmed model.
+            # working"; losing one answer beats losing the worker.
             log.exception("could not publish answer for job %s", job.id)
 
     log.info("worker stopped")

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 import redis
 
 from .config import Settings
-from .ollama_client import Message
+from .llm_client import Message
 
 log = logging.getLogger(__name__)
 

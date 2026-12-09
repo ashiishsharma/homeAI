@@ -282,7 +282,6 @@ def test_full_length_answer_is_delivered_verbatim_at_production_settings():
         skill_id="", verify_requests=False, first_wait_s=2.0, followup_wait_s=2.0
     )
     assert prod.speech_chunk_chars == 6000
-    assert prod.num_predict == -1
 
     store = JobStore(prod, client=fakeredis.FakeRedis(decode_responses=True))
     prod_skill = build_skill(prod, store)

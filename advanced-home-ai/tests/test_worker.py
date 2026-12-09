@@ -6,11 +6,13 @@ cold, and under `restart: unless-stopped` a persistent fault turns into an
 endless restart loop serving nothing.
 """
 
+import logging
 import types
 
 import redis
 
 from advanced_home_ai import worker as w
+from advanced_home_ai.config import Settings
 
 
 class _Recorder:
@@ -32,11 +34,10 @@ class _Recorder:
         self.published.append((job_id, answer))
 
 
-def _install(monkeypatch, store: _Recorder) -> None:
+def _install(monkeypatch, store: _Recorder, api_key: str = "test-key") -> None:
+    monkeypatch.setattr(w, "get_settings", lambda: Settings(llm_api_key=api_key))
     monkeypatch.setattr(w, "JobStore", lambda settings: store)
-    monkeypatch.setattr(
-        w, "OllamaClient", lambda settings: types.SimpleNamespace(warm=lambda: True)
-    )
+    monkeypatch.setattr(w, "LLMClient", lambda settings: types.SimpleNamespace())
     monkeypatch.setattr(w, "Agent", lambda settings, client: object())
     monkeypatch.setattr(w.time, "sleep", lambda _s: None)
     w._running = True
@@ -61,3 +62,24 @@ def test_repeated_queue_errors_keep_the_worker_alive(monkeypatch):
 
     assert w.main() == 0
     assert store.takes == 6
+
+
+def test_missing_api_key_is_reported_at_startup(monkeypatch, caplog):
+    """Without the key every request is rejected with 401. The worker must not
+    exit over it (it never exits on configuration it can't fix itself), so
+    the startup log is where the mistake has to be impossible to miss."""
+    _install(monkeypatch, _Recorder(failures=0), api_key="")
+
+    with caplog.at_level(logging.INFO):
+        assert w.main() == 0
+
+    assert "LLM_API_KEY is not set" in caplog.text
+
+
+def test_configured_api_key_raises_no_alarm(monkeypatch, caplog):
+    _install(monkeypatch, _Recorder(failures=0), api_key="test-key")
+
+    with caplog.at_level(logging.INFO):
+        w.main()
+
+    assert "LLM_API_KEY is not set" not in caplog.text

@@ -12,6 +12,10 @@ _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 
 FALLBACK = "Sorry, I couldn't come up with an answer for that."
+# Said when the LLM service itself failed: a rejected key, every free quota
+# exhausted, or FreeLLMAPI unreachable. Distinct from FALLBACK, which would
+# wrongly suggest the question was the problem.
+UNAVAILABLE = "The AI service isn't available right now. Please try again in a little while."
 
 
 def to_speech(text: str, truncated: bool) -> str:

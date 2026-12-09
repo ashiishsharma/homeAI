@@ -62,24 +62,7 @@ class Settings(BaseSettings):
     # "auto:smart" ranks every enabled model for answer quality and fails
     # over between them as free quotas run out.
     llm_model: str = "auto:smart"
-
-    # --- Ollama ----------------------------------------------------------
-    ollama_url: str = "http://127.0.0.1:11434"
-    ollama_model: str = "llama3.2:3b"
-    # Bounded by VRAM, not by latency: the KV cache has to fit alongside the
-    # weights in what the desktop and AgentDVR leave behind.
-    num_ctx: int = 4096
-    # -1 is Ollama's "generate until the model stops". Answers are never
-    # cut short; length is handled by chunking the speech, not by capping
-    # generation.
-    num_predict: int = -1
-    # How many layers to put on the GPU; 99 means "all of them". This is a
-    # correction, not a tuning knob. Left to itself Ollama's offload
-    # estimator under-commits on the P2000 — measured on the ZBook it ran
-    # 22% of the model on CPU while 1.3 GB of VRAM sat unused. It is
-    # conservative because the card also drives a display. Lower this only
-    # if the model genuinely stops fitting.
-    num_gpu: int = 99
+    # FreeLLMAPI is on the same host, so a slow connect means it is down.
     connect_timeout_s: float = 2.0
 
     # --- Worker ----------------------------------------------------------
@@ -98,18 +81,6 @@ class Settings(BaseSettings):
     history_turns: int = 3
     history_ttl_s: int = 3600
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
-
-    @property
-    def keep_alive(self) -> int:
-        """Pin the model in VRAM; a cold load costs more than a whole turn.
-
-        Must stay a JSON *number*. Ollama decodes this field into a Go
-        duration: a number is read as seconds, and any negative value means
-        "never evict". A string goes through time.ParseDuration instead,
-        which rejects "-1" outright for having no unit -- the whole request
-        then fails with 400 and the model is never loaded at all.
-        """
-        return -1
 
 
 @lru_cache(maxsize=1)

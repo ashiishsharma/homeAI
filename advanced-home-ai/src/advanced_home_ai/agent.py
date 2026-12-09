@@ -6,8 +6,8 @@ import time
 from . import search as web
 from .config import Settings
 from .deadline import Deadline
-from .ollama_client import Message, OllamaClient
-from .speech import to_speech
+from .llm_client import LLMClient, Message
+from .speech import UNAVAILABLE, to_speech
 
 log = logging.getLogger(__name__)
 
@@ -22,7 +22,7 @@ def trim_history(history: list[Message], turns: int) -> list[Message]:
 
 
 class Agent:
-    def __init__(self, settings: Settings, client: OllamaClient) -> None:
+    def __init__(self, settings: Settings, client: LLMClient) -> None:
         self._s = settings
         self._client = client
 
@@ -41,13 +41,33 @@ class Agent:
         messages.extend(history)
         messages.append({"role": "user", "content": utterance})
 
-        raw, truncated = self._client.stream_chat(messages, deadline)
-        speech = to_speech(raw, truncated)
+        result = self._client.stream_chat(messages, deadline)
 
-        if truncated:
-            # The only path in the system that shortens an answer. It should
-            # never fire in normal use, so say so loudly rather than quietly
-            # handing back a clipped reply.
+        if result.failed:
+            # No usable answer at all: a bad key, every free quota exhausted,
+            # or the service unreachable. Not a truncation, so it is never
+            # logged as one, and any partial text is not spoken.
+            log.error(
+                "LLM request failed after %.2fs: %s (fallback trail: %s)",
+                time.monotonic() - started,
+                result.reason,
+                result.fallback_trail or "none",
+            )
+            return UNAVAILABLE
+
+        speech = to_speech(result.text, result.truncated)
+
+        # The only two paths that shorten an answer. Neither should fire in
+        # normal use, so say so loudly rather than quietly handing back a
+        # clipped reply.
+        if result.truncated and result.reason == "length":
+            log.warning(
+                "answer CUT SHORT at %d chars by the provider's output cap (%s). "
+                "Consider asking for shorter answers in SYSTEM_PROMPT.",
+                len(speech),
+                result.routed_via or "unknown provider",
+            )
+        elif result.truncated:
             log.warning(
                 "answer CUT SHORT at %d chars: generation hit the %.0fs backstop. "
                 "Raise JOB_BUDGET_S if this recurs.",
@@ -56,10 +76,11 @@ class Agent:
             )
 
         log.info(
-            "generated in %.2fs (searched=%s truncated=%s chars=%d)",
+            "generated in %.2fs via %s (searched=%s truncated=%s chars=%d)",
             time.monotonic() - started,
+            result.routed_via or "unknown provider",
             bool(context),
-            truncated,
+            result.truncated,
             len(speech),
         )
         return speech
