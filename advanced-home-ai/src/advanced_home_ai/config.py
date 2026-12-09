@@ -51,6 +51,18 @@ class Settings(BaseSettings):
     # long answer is spoken across turns. Headroom left for the reprompt.
     speech_chunk_chars: int = 6000
 
+    # --- LLM (FreeLLMAPI) -------------------------------------------------
+    # The standalone FreeLLMAPI stack, reached through the host because it is
+    # a separate compose project: compose maps host.docker.internal to the
+    # host via `extra_hosts: host-gateway`.
+    llm_url: str = "http://host.docker.internal:3001/v1"
+    # FreeLLMAPI's unified key, from its dashboard's Keys page. Without it
+    # every request is rejected with 401.
+    llm_api_key: str = ""
+    # "auto:smart" ranks every enabled model for answer quality and fails
+    # over between them as free quotas run out.
+    llm_model: str = "auto:smart"
+
     # --- Ollama ----------------------------------------------------------
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.2:3b"
