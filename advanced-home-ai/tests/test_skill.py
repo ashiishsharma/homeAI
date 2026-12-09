@@ -145,6 +145,12 @@ def test_launch_greets_and_opens_the_session(skill):
     assert invoke(skill, launch()).speech == WELCOME
 
 
+def test_launch_says_which_skill_answered(skill):
+    """Two skills share the Echo Dot -- "home ai" on the old local model and
+    this one. The greeting is the only way to tell by ear which one opened."""
+    assert "Advanced Home AI" in invoke(skill, launch()).speech
+
+
 def test_history_outlives_the_session(skill, store):
     """Alexa mints a fresh session id on every invocation, so history keyed
     by it could never survive one conversation -- "open home ai" always

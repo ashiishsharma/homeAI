@@ -1,4 +1,4 @@
-"""Redis-backed state decoupling Alexa's turn from GPU generation.
+"""Redis-backed state decoupling Alexa's turn from answer generation.
 
 The Alexa request path only ever enqueues a job and waits a bounded moment
 for an answer. The worker generates without any deadline. If an answer isn't

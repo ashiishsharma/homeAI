@@ -1,9 +1,8 @@
 """The worker's drain loop, and what it must survive.
 
-The worker holds the only warmed copy of the model, so exiting is never a
-cheap way to handle an error: the restart reloads several gigabytes from
-cold, and under `restart: unless-stopped` a persistent fault turns into an
-endless restart loop serving nothing.
+Exiting is never a useful way to handle an error: a restart fixes nothing a
+wait wouldn't, and under `restart: unless-stopped` a persistent fault turns
+into an endless restart loop serving nothing.
 """
 
 import logging

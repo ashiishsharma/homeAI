@@ -1,9 +1,9 @@
 """Web search (requirement #4), retrieved by heuristic rather than tool call.
 
 A model-driven tool call would need two generation passes plus the search
-itself. On a P2000 that does not fit inside Alexa's response window, so we
-decide locally whether the question needs fresh facts and, if so, retrieve
-first and generate once.
+itself: twice the calls against free-tier rate limits and a longer wait
+before the first word. So we decide locally whether the question needs
+fresh facts and, if so, retrieve first and generate once.
 """
 
 import logging
@@ -68,8 +68,8 @@ def search(query: str, max_results: int, timeout_s: float) -> list[dict[str, str
 def as_context(results: list[dict[str, str]]) -> str:
     """Render results as a compact prompt block.
 
-    Kept terse because every token here is prompt-processing time on a GPU
-    that has very little of it to spare.
+    Kept terse: every token here counts against free-tier token limits and
+    adds to the wait for an answer.
     """
     lines = []
     for item in results:

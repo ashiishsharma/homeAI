@@ -1,6 +1,6 @@
 """API entrypoint. This is the only thing the Cloudflare tunnel exposes.
 
-It never talks to Ollama: it verifies the request, puts the transcript on the
+It never talks to the LLM: it verifies the request, puts the transcript on the
 queue, and waits a bounded moment for the worker's answer.
 
 Requests pass two independent checks, cheapest first:

@@ -1,4 +1,4 @@
-"""Self-hosted Alexa voice agent backed by a local Ollama model."""
+"""Alexa voice agent answering through FreeLLMAPI, a pool of free cloud LLM tiers."""
 
 __all__ = ["__version__"]
 

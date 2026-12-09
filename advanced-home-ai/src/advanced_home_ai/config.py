@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     # --- Alexa -----------------------------------------------------------
     # The skill's application ID. Leave empty ONLY for local testing; in
     # production this is what stops a stranger who found the tunnel from
-    # driving the GPU with a hand-rolled Alexa envelope.
+    # spending the LLM quota with a hand-rolled Alexa envelope.
     skill_id: str = ""
     verify_requests: bool = True
     # Shared secret carried as the last path segment of the skill endpoint,

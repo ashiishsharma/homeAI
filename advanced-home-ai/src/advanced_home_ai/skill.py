@@ -21,7 +21,7 @@ from .speech import split_for_speech
 
 log = logging.getLogger(__name__)
 
-WELCOME = "Hi, what would you like to ask?"
+WELCOME = "Advanced Home AI here. What would you like to ask?"
 REPROMPT = "What else would you like to know?"
 HELP = (
     "Ask me anything and I'll answer. I remember what we were talking about, "

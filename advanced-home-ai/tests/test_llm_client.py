@@ -177,8 +177,9 @@ def test_complete_answer_is_never_trimmed(client: LLMClient):
 
 @respx.mock
 def test_provider_output_cap_counts_as_truncated(client: LLMClient):
-    """Ollama was told never to stop early; a cloud provider applies its own
-    output cap. Hitting it must be visible, not a silently clipped answer."""
+    """Nothing in the request caps the length, but a cloud provider applies
+    its own output cap. Hitting it must be visible, not a silently clipped
+    answer."""
     respx.post(URL).mock(
         return_value=stream(delta("The first half of a long answer"), delta(None, "length"), DONE)
     )
