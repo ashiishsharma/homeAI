@@ -289,3 +289,47 @@ def test_the_answering_provider_is_reported(client: LLMClient):
     result = client.stream_chat(QUESTION, Deadline(5.0))
 
     assert result.routed_via == "groq/llama-3.3-70b"
+
+
+@respx.mock
+def test_stream_cut_off_before_done_counts_as_truncated(client: LLMClient):
+    """FreeLLMAPI always ends a stream with [DONE]. A stream that just stops
+    was cut off mid-answer, and must not be spoken as a complete one."""
+    respx.post(URL).mock(return_value=stream(delta("Paris is the capital. Half an ans")))
+
+    result = client.stream_chat(QUESTION, Deadline(5.0))
+
+    assert result.truncated is True
+    assert result.failed is False
+    assert result.reason == "incomplete"
+
+
+@respx.mock
+def test_null_error_field_is_not_a_failure(client: LLMClient):
+    """FreeLLMAPI passes provider chunk fields through, and some providers send
+    "error": null on every chunk. Only an actual error object is a failure."""
+    chunk = {
+        "id": "chatcmpl-1",
+        "object": "chat.completion.chunk",
+        "model": "llama-3.3-70b",
+        "error": None,
+        "choices": [{"index": 0, "delta": {"content": "Paris."}, "finish_reason": "stop"}],
+    }
+    respx.post(URL).mock(return_value=stream(event(chunk), DONE))
+
+    result = client.stream_chat(QUESTION, Deadline(5.0))
+
+    assert result.failed is False
+    assert result.text == "Paris."
+
+
+@respx.mock
+def test_non_object_chunk_is_skipped(client: LLMClient):
+    respx.post(URL).mock(
+        return_value=stream(delta("Paris"), b"data: [1, 2]\n\n", delta(".", "stop"), DONE)
+    )
+
+    result = client.stream_chat(QUESTION, Deadline(5.0))
+
+    assert result.text == "Paris."
+    assert result.failed is False

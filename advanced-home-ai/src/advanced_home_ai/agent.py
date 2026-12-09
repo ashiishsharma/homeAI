@@ -57,13 +57,20 @@ class Agent:
 
         speech = to_speech(result.text, result.truncated)
 
-        # The only two paths that shorten an answer. Neither should fire in
-        # normal use, so say so loudly rather than quietly handing back a
-        # clipped reply.
+        # None of these should fire in normal use, so say so loudly rather
+        # than quietly handing back a clipped reply -- and name the actual
+        # cause, since each has a different remedy.
         if result.truncated and result.reason == "length":
             log.warning(
                 "answer CUT SHORT at %d chars by the provider's output cap (%s). "
                 "Consider asking for shorter answers in SYSTEM_PROMPT.",
+                len(speech),
+                result.routed_via or "unknown provider",
+            )
+        elif result.truncated and result.reason == "incomplete":
+            log.warning(
+                "answer CUT SHORT at %d chars: the stream ended early, without "
+                "FreeLLMAPI's [DONE] marker (%s).",
                 len(speech),
                 result.routed_via or "unknown provider",
             )

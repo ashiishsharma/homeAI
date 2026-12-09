@@ -142,3 +142,15 @@ def test_the_answering_provider_is_logged(agent_settings, caplog):
 def test_trim_history_keeps_the_most_recent_exchanges():
     history = [{"role": "user", "content": str(i)} for i in range(10)]
     assert trim_history(history, 2) == history[-4:]
+
+
+def test_a_cut_off_stream_is_not_blamed_on_the_job_budget(agent_settings, caplog):
+    cut = Completion("One full sentence. Half a", truncated=True, reason="incomplete")
+    agent = Agent(agent_settings, StubClient(outcome=cut))
+
+    with caplog.at_level(logging.INFO):
+        speech = agent.answer("tell me something", [])
+
+    assert speech == "One full sentence."
+    assert "stream ended early" in caplog.text
+    assert "JOB_BUDGET_S" not in caplog.text

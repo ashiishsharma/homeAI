@@ -6,9 +6,10 @@ streams one reply and reports which of three things happened, because the
 agent says something different for each:
 
 - **complete**: the model finished on its own;
-- **truncated**: the answer was cut short, either by the job backstop
-  (``reason="deadline"``) or by the provider's own output cap
-  (``reason="length"``); whatever text arrived is kept;
+- **truncated**: the answer was cut short -- by the job backstop
+  (``reason="deadline"``), by the provider's own output cap
+  (``reason="length"``), or by the stream ending without its ``[DONE]``
+  marker (``reason="incomplete"``); whatever text arrived is kept;
 - **failed**: there is no usable answer at all -- a rejected key, every
   free quota exhausted, an error from the router, or the service being
   unreachable. This is not a truncation and must not be logged as one.
@@ -37,7 +38,8 @@ class Completion:
     text: str
     truncated: bool = False
     failed: bool = False
-    # Why it was truncated or failed: "deadline", "length", "HTTP 429: ...".
+    # Why it was truncated or failed: "deadline", "length", "incomplete",
+    # "HTTP 429: ...".
     reason: str = ""
     # FreeLLMAPI's X-Routed-Via: the provider/model that actually answered.
     routed_via: str = ""
@@ -54,7 +56,7 @@ class LLMClient:
         )
 
     def stream_chat(self, messages: Iterable[Message], deadline: Deadline) -> Completion:
-        """Stream a reply, stopping early only if the job backstop runs out.
+        """Stream a reply and report how it ended.
 
         Nothing in the request limits the length of the answer: there is
         deliberately no ``max_tokens``. Leaving the ``stream`` context closes
@@ -89,6 +91,7 @@ class LLMClient:
                     return outcome(failed=True, reason=f"HTTP {resp.status_code}: {body}")
 
                 finish = None
+                done = False
                 for line in resp.iter_lines():
                     # SSE: only `data:` lines carry chunks. Blank separators,
                     # `:` keep-alive comments and other fields are skipped.
@@ -96,13 +99,19 @@ class LLMClient:
                         continue
                     data = line[len("data:") :].strip()
                     if data == "[DONE]":
+                        done = True
                         break
                     try:
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         log.warning("skipping malformed chunk from the LLM: %r", data[:200])
                         continue
-                    if "error" in chunk:
+                    if not isinstance(chunk, dict):
+                        log.warning("skipping non-object chunk from the LLM: %r", data[:200])
+                        continue
+                    # Provider fields are passed through, and some send
+                    # "error": null on every chunk; only a real error counts.
+                    if chunk.get("error"):
                         return outcome(failed=True, reason=f"error from the LLM: {_message(chunk)}")
                     # The final usage chunk has an empty `choices`.
                     for choice in chunk.get("choices") or []:
@@ -123,6 +132,10 @@ class LLMClient:
 
         if finish == "length":
             return outcome(truncated=True, reason="length")
+        if not done:
+            # FreeLLMAPI always writes [DONE]; a stream that just stops was
+            # cut off, so its last words may be half a sentence.
+            return outcome(truncated=True, reason="incomplete")
         return outcome()
 
 
