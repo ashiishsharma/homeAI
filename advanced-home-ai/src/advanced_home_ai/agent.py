@@ -1,0 +1,77 @@
+"""Answer generation. Runs in the worker, off the Alexa request path."""
+
+import logging
+import time
+
+from . import search as web
+from .config import Settings
+from .deadline import Deadline
+from .ollama_client import Message, OllamaClient
+from .speech import to_speech
+
+log = logging.getLogger(__name__)
+
+# Leave at least this much of the job budget for generation itself.
+_MIN_GENERATION_S = 5.0
+
+
+def trim_history(history: list[Message], turns: int) -> list[Message]:
+    """Keep the last ``turns`` exchanges (two messages each)."""
+    limit = turns * 2
+    return history[-limit:] if limit > 0 else []
+
+
+class Agent:
+    def __init__(self, settings: Settings, client: OllamaClient) -> None:
+        self._s = settings
+        self._client = client
+
+    def answer(self, utterance: str, history: list[Message]) -> str:
+        started = time.monotonic()
+        # A backstop, not a UX deadline: nobody is blocked on this. It only
+        # stops a wedged generation from holding the single worker slot.
+        deadline = Deadline(self._s.job_budget_s)
+
+        messages: list[Message] = [{"role": "system", "content": self._s.system_prompt}]
+
+        context = self._maybe_search(utterance, deadline)
+        if context:
+            messages.append({"role": "system", "content": context})
+
+        messages.extend(history)
+        messages.append({"role": "user", "content": utterance})
+
+        raw, truncated = self._client.stream_chat(messages, deadline)
+        speech = to_speech(raw, truncated)
+
+        if truncated:
+            # The only path in the system that shortens an answer. It should
+            # never fire in normal use, so say so loudly rather than quietly
+            # handing back a clipped reply.
+            log.warning(
+                "answer CUT SHORT at %d chars: generation hit the %.0fs backstop. "
+                "Raise JOB_BUDGET_S if this recurs.",
+                len(speech),
+                self._s.job_budget_s,
+            )
+
+        log.info(
+            "generated in %.2fs (searched=%s truncated=%s chars=%d)",
+            time.monotonic() - started,
+            bool(context),
+            truncated,
+            len(speech),
+        )
+        return speech
+
+    def _maybe_search(self, utterance: str, deadline: Deadline) -> str:
+        if not self._s.search_enabled or not web.needs_fresh_info(utterance):
+            return ""
+
+        budget = min(self._s.search_budget_s, deadline.remaining() - _MIN_GENERATION_S)
+        if budget <= 0:
+            log.info("skipping search: not enough of the job budget left")
+            return ""
+
+        results = web.search(utterance, self._s.search_results, budget)
+        return web.as_context(results)
