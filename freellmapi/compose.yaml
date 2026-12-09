@@ -1,0 +1,46 @@
+name: freellmapi
+
+# A standalone FreeLLMAPI: one OpenAI-compatible endpoint in front of the free
+# tiers of many cloud LLM providers, with failover between them. It belongs to
+# no other project here. Anything on the LAN that needs an LLM calls it, and it
+# keeps running whether or not any consumer does.
+#
+# Adapted from upstream's docker-compose.yml at the pinned tag, minus two
+# things: the `build:` section (we only ever pull the published image) and
+# the optional Watchtower self-updater, which needs the Docker socket and so
+# is root-equivalent on the host. Upgrades are a deliberate tag bump instead;
+# see README.md.
+
+services:
+  freellmapi:
+    # Pinned, never :latest. Upstream releases almost daily, and an unattended
+    # change to the routing layer every consumer depends on is not wanted.
+    image: ghcr.io/tashfeenahmed/freellmapi:v0.16.70
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      # Set by compose from HOST_BIND, never by hand. The server uses it to
+      # decide whether creating the first account needs the one-time setup
+      # code printed in its logs: a non-loopback bind always does.
+      FREELLMAPI_HOST_BIND: ${HOST_BIND:-0.0.0.0}
+    ports:
+      # On the LAN by default, deliberately. Consumers in other compose
+      # projects reach it through this published port (from inside a
+      # container, as host.docker.internal:3001), and the dashboard is
+      # reachable from any machine at home. It is guarded by the dashboard
+      # login and the unified API key.
+      #
+      # NEVER route this port through the Cloudflare tunnel. FreeLLMAPI is
+      # single-user and its own docs say not to expose it to the internet.
+      - "${HOST_BIND:-0.0.0.0}:3001:3001"
+    volumes:
+      # SQLite: the account, the unified key, and every provider key
+      # (encrypted with ENCRYPTION_KEY). Losing the volume means re-entering
+      # all of them; losing ENCRYPTION_KEY makes the stored keys unreadable.
+      - freellmapi-data:/app/server/data
+    # The image carries its own HEALTHCHECK against /api/ping.
+    restart: unless-stopped
+
+volumes:
+  freellmapi-data:
