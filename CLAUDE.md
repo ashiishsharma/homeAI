@@ -33,6 +33,6 @@ rm -rf .venv && python3.11 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 `llm/` is tracked in full — source, tests, compose, deploy assets and docs. Two categories are deliberately absent and must stay that way:
 
 - **`llm/.env`**, which holds the real `SKILL_ID` and `ENDPOINT_TOKEN`. Gitignored; it exists only on the ZBook. `llm/.env.example` is the committed template and carries placeholders only.
-- **`.venv/`, `.idea/` and the various caches**, ignored at the root and in `llm/`.
+- **`.venv/`, `.idea/` and the various caches.** The root `.gitignore` covers only `.idea/` and `.DS_Store`; `.venv/`, `__pycache__/`, `*.egg-info/` and the pytest/ruff caches are ignored by `llm/.gitignore` alone. A new subproject needs its own `.gitignore` (or those patterns moved to the root) before its first `git add`.
 
 The remote is `github.com/ashiishsharma/homeAI`, and it is **public** — anything committed here is world-readable, so keep real hostnames, tokens and skill IDs out of tracked files.
