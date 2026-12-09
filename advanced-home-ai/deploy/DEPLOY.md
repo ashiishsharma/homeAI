@@ -81,9 +81,18 @@ Confirm the worker can reach FreeLLMAPI through the host:
 
 ```bash
 docker compose exec worker python -c \
-  "import httpx; print(httpx.get('http://host.docker.internal:3001/api/ping').status_code)"
+  "import httpx; print(httpx.get('http://host.docker.internal:3001/api/ping', timeout=5).status_code)"
 # 200
 ```
+
+**If this times out while `curl localhost:3001/api/ping` on the host works, it's the host firewall.** A container reaching a port published by *another* compose project goes through the host's INPUT chain. Docker doesn't redirect that traffic around ufw the way it does for LAN clients. With ufw on default-deny incoming, it's dropped. Find this project's subnet and allow it to reach port 3001 only:
+
+```bash
+docker network inspect advanced-home-ai_default --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+sudo ufw allow from <that-subnet> to any port 3001 proto tcp
+```
+
+Then re-run the check. The rule stays valid while the network exists. `docker compose down` deletes the network, and a recreated network can come back with a different subnet. If the ping then times out again, re-check the subnet and update the rule.
 
 Now the two checks that matter:
 
@@ -101,7 +110,11 @@ docker compose logs worker | tail -3    # "generated in ...s via <provider>/<mod
 
 **That second command is the real milestone.** It exercises the queue, the worker and FreeLLMAPI: everything except Alexa and the tunnel. The worker log names the provider and model that answered.
 
-If the answer is *"The AI service isn't available right now…"*, the worker reached FreeLLMAPI but got no answer. The `LLM request failed` line in the worker log gives the status: 401 means a wrong key, and 429 means every enabled provider is rate limited, with the fallback trail listing each one.
+If the answer is *"The AI service isn't available right now…"*, the worker got no usable answer from FreeLLMAPI. The `LLM request failed` line in the worker log gives the cause:
+
+- **401**: a wrong key.
+- **429**: every enabled provider is rate limited. The fallback trail lists each one.
+- **`unreachable`**: the worker never connected. See the firewall check above.
 
 From the Mac, the same call over the LAN should also work, since the API is published on all interfaces by design:
 
@@ -178,21 +191,27 @@ Expected first-run behaviour: a question that takes longer than `FIRST_WAIT_S` (
 
 ```bash
 docker compose logs -f worker      # where generation is observable
-docker compose restart api worker  # after changing .env
+docker compose up -d               # after changing .env
 docker compose up -d --build       # after pulling new code
 ```
+
+After changing `.env`, run `up -d`, **not `restart`**. A container keeps the environment it was created with, so `docker compose restart` silently ignores `.env` changes. `up -d` recreates whichever containers' configuration changed.
 
 Things worth watching for in the worker log:
 
 - **`generated in …s via <provider>/<model>`**: normal. The provider tells you which free tier answered.
 - **`LLM request failed after …s: HTTP 429 …`** with a fallback trail: every enabled provider is rate limited. Free tiers reset on their own schedules. Adding more providers in FreeLLMAPI widens the pool.
 - **`LLM request failed after …s: HTTP 401`**: `LLM_API_KEY` is wrong or was rotated in FreeLLMAPI.
-- **`LLM request failed after …s: unreachable`**: FreeLLMAPI is down, or published on `127.0.0.1` instead of `0.0.0.0`.
+- **`LLM request failed after …s: unreachable`**: one of three causes:
+  - FreeLLMAPI is down;
+  - it's published on `127.0.0.1` instead of `0.0.0.0`;
+  - the host firewall is dropping container-to-host traffic (see the check in step 3).
 - **`answer CUT SHORT … by the provider's output cap`**: a model hit its own maximum output length. If it recurs, ask for shorter answers in `SYSTEM_PROMPT`.
+- **`answer CUT SHORT … the stream ended early`**: the connection to FreeLLMAPI dropped mid-answer. The answer was trimmed to its last full sentence. An occasional one is a network or provider hiccup.
 - **`answer CUT SHORT … backstop`**: the 600s runaway backstop fired. It should never appear; if it recurs, raise `JOB_BUDGET_S`.
 - **`/health` returning 503**: Redis is down. The API is up but nothing can be queued.
 
-To rotate the endpoint token: change `ENDPOINT_TOKEN` in `.env`, run `docker compose restart api`, and update the endpoint URL in the console.
+To rotate the endpoint token: change `ENDPOINT_TOKEN` in `.env`, run `docker compose up -d`, and update the endpoint URL in the console. Then confirm through the tunnel that the **old** token now returns 404.
 
 ## Failure Modes That Look Like Something Else
 
@@ -218,4 +237,4 @@ The timeout must print as `None`. Any number is shorter than `LAN_WAIT_S` and wi
 
 **Alexa rejects the whole response.** The response exceeded 8000 characters of speech, or contained a character Alexa refuses. Both are handled in `speech.py`; if you changed it, re-run the test suite.
 
-**Answers are long-winded.** The default `SYSTEM_PROMPT` asks for complete answers, and a capable model may take that literally. Set a briefer `SYSTEM_PROMPT` in `.env` and run `docker compose restart worker`. No code change is needed.
+**Answers are long-winded.** The default `SYSTEM_PROMPT` asks for complete answers, and a capable model may take that literally. Set a briefer `SYSTEM_PROMPT` in `.env` and run `docker compose up -d`. No code change is needed.

@@ -20,7 +20,7 @@ Licensed GPL-3.0.
 
 This checkout lives on a **macOS** workstation. The systems it builds run on a **separate Linux box**, `developer-HP-ZBook-15-G5`. Its Quadro P2000, with about 3.3 GB of usable VRAM, is the binding constraint on model choice for `llm/`; the other projects don't use the GPU. Nothing run on the Mac exercises the GPU path.
 
-macOS `python3` is 3.8 and too old for these projects. Homebrew no longer ships `python3.11` — it has `python3.14` and `python3.15` — so build local venvs with `python3.14`. A venv created from the old 3.11 (such as `llm/.venv`) no longer works and has to be recreated. The containers are unaffected: they pin their own Python.
+macOS `python3` is 3.8 and too old for these projects. Homebrew's `python@3.11` is no longer installed on this Mac — only `python3.14` and `python3.15` are — so local venvs are built with `python3.14`. A venv created from the old 3.11 (such as `llm/.venv`) no longer works and has to be recreated. `brew install python@3.11` would bring back an exact match for the containers, which pin their own Python (3.11).
 
 ## Working in a Subproject
 

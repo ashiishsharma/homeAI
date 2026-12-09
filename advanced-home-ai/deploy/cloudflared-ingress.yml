@@ -63,8 +63,8 @@
 # It travels inside TLS, so it is not on the wire, but it does land in URL
 # strings. uvicorn's access log is disabled for this reason (see compose.yaml).
 # Cloudflare's own request logs will still record the path, so treat the token
-# as rotatable: change ENDPOINT_TOKEN, restart api, and update the skill
-# endpoint. It is a second gate in front of Amazon signature verification,
+# as rotatable: change ENDPOINT_TOKEN, run `docker compose up -d` (not
+# `restart`, which keeps the old environment), and update the skill endpoint. It is a second gate in front of Amazon signature verification,
 # not a replacement for it.
 
 ingress:

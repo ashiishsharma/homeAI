@@ -51,7 +51,11 @@ This compose project (`advanced-home-ai`) owns exactly three services: `api`, `w
 
 Two dependencies are **deliberately not in compose**:
 
-- **FreeLLMAPI**, its own stack in `../freellmapi/`, so it outlives any one consumer. The worker reaches it through its published host port as `http://host.docker.internal:3001/v1` (`extra_hosts: host.docker.internal:host-gateway`). That only works while FreeLLMAPI is published on `0.0.0.0` — its `HOST_BIND` default there. Bound to `127.0.0.1` it would be invisible from this container.
+- **FreeLLMAPI**, its own stack in `../freellmapi/`, so it outlives any one consumer. The worker reaches it through its published host port as `http://host.docker.internal:3001/v1` (`LLM_URL` in `.env`, with `extra_hosts: host.docker.internal:host-gateway`). Two conditions have to hold:
+  - FreeLLMAPI must be published on `0.0.0.0`, which is its `HOST_BIND` default there. Bound to `127.0.0.1`, it would be invisible from this container.
+  - The host firewall must let this project's subnet reach port 3001. A container reaching another project's published port goes through the host's INPUT chain, which Docker doesn't route around ufw the way it does for LAN traffic.
+
+  `deploy/DEPLOY.md` step 3 checks both and gives the ufw rule.
 - **cloudflared**, an existing container with its own config and other ingress rules. `deploy/cloudflared-ingress.yml` is a *fragment* to merge into it, not a config to deploy. It reaches `api` through the **published host port**.
 
 `api` publishes host port **8081** (8080 inside the container): another Alexa stack on the ZBook already holds 8080. It is published on `0.0.0.0` and **LAN reachability is a design goal, not a side effect** — other services on the home network call `/chat` directly, and cloudflared reaches it the same way. Do not "harden" this to loopback or to the docker bridge; it would break both consumers, and the security model here is the two request gates, not the bind address.
@@ -81,14 +85,14 @@ Consequences worth preserving:
 `LLMClient.stream_chat` returns a `Completion` that distinguishes three outcomes, because each is said and logged differently:
 
 - **complete** — spoken as is;
-- **truncated** — cut short by the backstop (`reason="deadline"`) or by the provider's output cap (`reason="length"`); the text that arrived is spoken, trimmed to its last sentence;
+- **truncated** — cut short by the backstop (`reason="deadline"`), by the provider's output cap (`reason="length"`), or by the stream ending without FreeLLMAPI's `[DONE]` marker (`reason="incomplete"`); the text that arrived is spoken, trimmed to its last sentence;
 - **failed** — no usable answer: a rejected key (401), every free quota exhausted (429), a router error chunk, or FreeLLMAPI unreachable. Alexa says *"The AI service isn't available right now. Please try again in a little while."* (`speech.UNAVAILABLE`), and the worker logs the status with FreeLLMAPI's `X-Fallback-Trail`. Any partial text is not spoken.
 
 Keep these apart. Logging an outage as `CUT SHORT … raise JOB_BUDGET_S` sends the reader after the wrong knob, and speaking the generic `FALLBACK` (*"Sorry, I couldn't come up with an answer for that"*) wrongly suggests the question was the problem. With free tiers, quota exhaustion late in the day is the expected failure, not a rare one.
 
 Every answered request logs the provider and model that answered, from FreeLLMAPI's `X-Routed-Via` header.
 
-### The only four things that can shorten an answer
+### The only five things that can shorten an answer
 
 Audited; do not add a fifth without saying so here.
 
@@ -96,8 +100,9 @@ Audited; do not add a fifth without saying so here.
 2. **URL stripping.** `to_speech` deletes URLs, because reading one aloud is useless. Deliberate, but it is content removal — revisit if a use case ever needs them spoken.
 3. **Reasoning removal.** A reasoning model's separate `delta.reasoning_content` is never collected, and `to_speech` drops anything between `<think>` tags for models that put reasoning inline. Removes preamble rather than answer.
 4. **The provider's output cap.** Each upstream model has its own maximum output length, and FreeLLMAPI passes it through as `finish_reason: "length"`. The client marks that truncated, and the worker logs `answer CUT SHORT … by the provider's output cap`. If it recurs, ask for shorter answers in `SYSTEM_PROMPT` — there is no request parameter that raises a provider's cap.
+5. **A stream cut off before `[DONE]`.** FreeLLMAPI always ends a stream with `[DONE]`. If the connection drops first, the client marks the answer truncated (`reason="incomplete"`), so it is trimmed to its last full sentence rather than spoken mid-word as if complete. The worker logs `answer CUT SHORT … the stream ended early`.
 
-Everything else — chunking, whitespace collapsing, markdown stripping — preserves the text.
+Everything else — chunking, whitespace collapsing, markdown stripping — preserves the text. A *failed* request is not on this list because it doesn't shorten an answer, it replaces one: any partial text is discarded in favour of the "unavailable" line, as above.
 
 One transform is neither shortening nor cosmetic: **`&` is rewritten to the word "and"**. A stray ampersand makes Alexa reject the *entire* response, not just mangle it, so this is a correctness fix and not a style choice. It runs before whitespace is collapsed, so the padding it introduces doesn't survive. `test_speech.py` pins both it and the `<think>` case.
 
@@ -140,7 +145,7 @@ Those four keys are the whole cross-turn state machine, and the split between th
 
 ## FreeLLMAPI
 
-Three settings connect the worker to it: `LLM_URL` (set per-service in `compose.yaml`), `LLM_API_KEY` (the unified key from FreeLLMAPI's dashboard) and `LLM_MODEL` (default `auto:smart`; `auto:fast` trades quality for speed). The request is plain OpenAI chat completions with `stream: true` and nothing else.
+Three settings connect the worker to it: `LLM_URL` (default `http://host.docker.internal:3001/v1`), `LLM_API_KEY` (the unified key from FreeLLMAPI's dashboard) and `LLM_MODEL` (default `auto:smart`; `auto:fast` trades quality for speed). The request is plain OpenAI chat completions with `stream: true` and nothing else.
 
 Its own deployment, provider keys, the providers whose terms forbid household use, backups and upgrades are all in `../freellmapi/README.md`. It is pinned to a release tag there, never `:latest`, because this project depends on its routing behaviour.
 
@@ -174,7 +179,7 @@ Details that matter if you touch this:
 - Comparison uses `secrets.compare_digest`. A test feeds a prefix and a superstring to catch a `startswith` creeping in.
 - With a token configured, the bare `/alexa` path returns 404 too, so it can't be used as a bypass.
 - **uvicorn's access log is disabled in `compose.yaml`** (`--no-access-log`) because it would write the token to disk on every request. If you re-enable it, the token leaks into the logs. The app's own log lines never include the path or the supplied value.
-- Cloudflare still records the path in its request logs, so treat the token as rotatable: change `ENDPOINT_TOKEN`, restart `api`, update the skill endpoint.
+- Cloudflare still records the path in its request logs, so treat the token as rotatable: change `ENDPOINT_TOKEN`, run `docker compose up -d`, update the skill endpoint. **Not `docker compose restart`**: a restarted container keeps the environment it was created with, so the old token would stay valid and the new one would 404. The same goes for any `.env` change, `SYSTEM_PROMPT` included.
 
 ## Alexa Interaction Model
 

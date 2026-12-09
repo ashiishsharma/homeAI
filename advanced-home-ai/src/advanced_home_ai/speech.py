@@ -21,9 +21,10 @@ UNAVAILABLE = "The AI service isn't available right now. Please try again in a l
 def to_speech(text: str, truncated: bool) -> str:
     """Clean model output for speech synthesis.
 
-    ``truncated`` is only ever set by the worker's runaway-generation
-    backstop; in normal operation answers are complete and nothing is
-    dropped here.
+    ``truncated`` is set when the answer was cut short: by the worker's
+    runaway backstop, the provider's output cap, or a stream that ended
+    without its [DONE] marker. In normal operation answers are complete and
+    nothing is dropped here.
     """
     text = _THINK_BLOCK.sub(" ", text)
     text = _URL.sub(" ", text)

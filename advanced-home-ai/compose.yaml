@@ -71,10 +71,11 @@ services:
     environment:
       # On the compose network, so plain service discovery works.
       REDIS_URL: redis://redis:6379/0
-      # FreeLLMAPI is a separate compose project, so it is reached through
-      # the host. Its port must be published on 0.0.0.0 (its default here);
-      # bound to 127.0.0.1 it would be invisible from this container.
-      LLM_URL: http://host.docker.internal:3001/v1
+    # LLM_URL comes from .env (default http://host.docker.internal:3001/v1).
+    # FreeLLMAPI is a separate compose project, so it is reached through the
+    # host: its port must be published on 0.0.0.0 (its default), and a host
+    # firewall must let this project's subnet reach port 3001 -- see
+    # deploy/DEPLOY.md step 3.
     extra_hosts:
       # Plain Docker on Linux doesn't define host.docker.internal; this maps
       # it to the host's address on the docker bridge.

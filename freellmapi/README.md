@@ -61,9 +61,13 @@ The named volume holds the SQLite database: the account, the unified key and the
 
 ```bash
 mkdir -p backups
+docker compose stop        # a live SQLite database can't be copied consistently
 docker run --rm -v freellmapi_freellmapi-data:/data -v "$PWD/backups":/backup alpine \
   tar czf /backup/freellmapi-$(date +%F).tgz -C /data .
+docker compose start
 ```
+
+Every consumer gets connection errors for the few seconds it's stopped.
 
 To restore, stop the stack, extract the archive into the same volume, and start it again **with the same `ENCRYPTION_KEY`**. `backups/` is gitignored.
 
