@@ -2,38 +2,34 @@
 #
 # This is NOT a complete config. cloudflared is not part of this compose
 # project and stays on its own network; the rule below has to be merged into
-# that container's existing config.yml by hand.
+# that container's existing config.yml by hand, ALONGSIDE the rules already
+# there. Never edit or replace another service's rule to make room for it.
 #
 # ---------------------------------------------------------------------------
 # 1. Connectivity
 # ---------------------------------------------------------------------------
-# The api service publishes port 8080 on the host. cloudflared reaches it
-# through the host, not by container name — the two share no network.
+# The api service publishes host port 8081. cloudflared reaches it through
+# the host, not by container name — the two share no network.
 #
 # Which host address to use depends on cloudflared's network mode. Check it
-# from the host, not from inside the container: the cloudflared image is
-# minimal and ships without `ip`, and often without a shell, so
-# `docker exec <cloudflared> ip route` returns nothing useful.
+# from the host; the cloudflared image is minimal and has no `ip` or shell:
 #
 #     docker inspect <cloudflared-container> --format '{{.HostConfig.NetworkMode}}'
 #
-#   - "host": cloudflared shares the host's network namespace, so
-#     http://localhost:8080 works. If the config already addresses other
-#     host services as localhost, this is the mode it is in.
-#
-#   - anything else: it needs the docker bridge gateway, normally
-#     172.17.0.1. Here 127.0.0.1 and localhost do NOT work — inside a
-#     bridged container they are the container itself, not the host.
-#
-#         docker inspect <cloudflared-container> \
-#           --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{"\n"}}{{end}}'
+#   - "host": http://localhost:8081 works. If the config already addresses
+#     other host services as localhost, this is the mode it is in.
+#   - anything else: use the docker bridge gateway, normally 172.17.0.1.
+#     localhost does NOT work there — it is the container itself.
 #
 # The ZBook's LAN IP works under either mode and is the robust fallback.
 #
 # ---------------------------------------------------------------------------
 # 2. Hostname
 # ---------------------------------------------------------------------------
-#     cloudflared tunnel route dns <existing-tunnel-name> alexa.example.com
+# A NEW hostname of its own, so this skill's endpoint never shares a rule
+# with any other service on the tunnel:
+#
+#     cloudflared tunnel route dns <existing-tunnel-name> advanced-ai.example.com
 #
 # ---------------------------------------------------------------------------
 # 3. Merge order
@@ -49,17 +45,17 @@
 #
 #     # wrong token -> 404, indistinguishable from a path that does not exist
 #     curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' \
-#       https://alexa.example.com/alexa/wrong
+#       https://advanced-ai.example.com/alexa/wrong
 #
 #     # right token, unsigned body -> 400
 #     curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' \
-#       https://alexa.example.com/alexa/$ENDPOINT_TOKEN
+#       https://advanced-ai.example.com/alexa/$ENDPOINT_TOKEN
 #
 # The 400 is the success signal: the tunnel reaches the service, the token
 # was accepted, and Amazon signature verification then rejected the unsigned
 # body. Set the Alexa skill endpoint to:
 #
-#     https://alexa.example.com/alexa/<ENDPOINT_TOKEN>
+#     https://advanced-ai.example.com/alexa/<ENDPOINT_TOKEN>
 #
 # ---------------------------------------------------------------------------
 # 5. A note on where the token is visible
@@ -67,21 +63,21 @@
 # It travels inside TLS, so it is not on the wire, but it does land in URL
 # strings. uvicorn's access log is disabled for this reason (see compose.yaml).
 # Cloudflare's own request logs will still record the path, so treat the token
-# as rotatable rather than permanent: change ENDPOINT_TOKEN, restart api, and
-# update the skill endpoint. It is a second gate in front of Amazon signature
-# verification, not a replacement for it.
+# as rotatable: change ENDPOINT_TOKEN, restart api, and update the skill
+# endpoint. It is a second gate in front of Amazon signature verification,
+# not a replacement for it.
 
 ingress:
-  - hostname: alexa.example.com
+  - hostname: advanced-ai.example.com
     # Only the skill endpoint is exposed, and the path rule is what does it.
     # Drop the path and the whole API goes public, including
     # POST /chat/<token> — which is gated by the token alone, with no Amazon
     # signature check, because a LAN caller cannot produce one. That weaker
     # gate exists for the trusted LAN and must not be internet-reachable.
     #
-    # Ollama's own API is never published either: it has no authentication
-    # of its own, so an ingress rule reaching :11434 would hand anyone on
-    # the internet free use of the GPU.
+    # FreeLLMAPI (port 3001) is never routed either: it is single-user and
+    # guarded only by its dashboard login and unified key, so an ingress rule
+    # reaching it would hand anyone on the internet the provider quotas.
     #
     # The token is validated by the app, in constant time, so it is kept out
     # of this file. To reject bad tokens at the edge instead, substitute the
@@ -90,7 +86,7 @@ ingress:
     path: ^/alexa/[A-Za-z0-9_-]+$
     # localhost under host networking; the bridge gateway (172.17.0.1) or the
     # ZBook's LAN IP otherwise. See the network-mode note above.
-    service: http://localhost:8080
+    service: http://localhost:8081
 
-  # ...the existing rules stay here, and the catch-all stays last:
+  # ...the existing rules stay here, untouched, and the catch-all stays last:
   # - service: http_status:404
