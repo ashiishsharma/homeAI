@@ -1,7 +1,7 @@
 [project]
 name = "advanced-home-ai"
 version = "0.1.0"
-description = "Self-hosted Alexa voice agent backed by a local Ollama model"
+description = "Alexa voice agent answering through FreeLLMAPI, a pool of free cloud LLM tiers"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.115",

@@ -1,10 +1,15 @@
-name: alexa-ollama
+name: advanced-home-ai
 
-# Two things are deliberately NOT here, because they already run on the
-# ZBook: Ollama (native, so it can reach the Quadro P2000 directly) and the
-# existing cloudflared container, which stays on its own network and reaches
-# the api service through its published port. See
-# deploy/cloudflared-ingress.yml for the rule that points the tunnel at it.
+# Shares nothing with any other compose project on the ZBook: the project
+# name alone keeps every container, image, network and volume separate, so
+# there is deliberately no `container_name:` and no explicitly named network.
+#
+# Two things are deliberately NOT here:
+#   - FreeLLMAPI, a standalone stack (../freellmapi) that outlives any one
+#     consumer. The worker reaches it through its published host port.
+#   - the existing cloudflared container, which stays on its own network and
+#     reaches the api service through its published port. See
+#     deploy/cloudflared-ingress.yml for the rule that points the tunnel here.
 
 services:
   redis:
@@ -13,14 +18,9 @@ services:
     # so persistence would only add wear to the disk.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     # No `ports:` on purpose. The ZBook runs other Redis instances, so
-    # publishing 6379 would either fail to bind or, worse, leave the worker
+    # publishing 6379 would either fail to bind or, worse, leave a service
     # pointing at whichever instance owns the port. Reachable only from this
-    # network and from the host, never from the LAN.
-    networks:
-      default:
-        # Fixed so the host-network worker below has a stable address to dial
-        # without any port being published.
-        ipv4_address: 172.28.0.10
+    # project's network, never from the host or the LAN.
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -45,17 +45,20 @@ services:
       - --no-access-log
     env_file: .env
     environment:
-      # On the compose network, so plain service discovery works.
       REDIS_URL: redis://redis:6379/0
     ports:
+      # Host port 8081, because another Alexa stack on the ZBook already
+      # publishes 8080. Inside the container it is still 8080.
+      #
       # Published on all interfaces deliberately. Two consumers, by design:
       #   - the cloudflared container, which shares no network with this
-      #     project and so reaches the host at 172.17.0.1:8080; and
-      #   - other services on the home LAN, which are intended to call this
-      #     API directly rather than going out through the tunnel.
+      #     project and reaches the host at localhost:8081 (it runs with host
+      #     networking); and
+      #   - other services on the home LAN, which call /chat directly rather
+      #     than going out through the tunnel.
       # Do not narrow this to loopback or to the docker bridge: either would
       # break both of those.
-      - "8080:8080"
+      - "8081:8080"
     depends_on:
       redis:
         condition: service_healthy
@@ -65,32 +68,18 @@ services:
     build: .
     command: ["python", "-m", "advanced_home_ai.worker"]
     env_file: .env
-    # Host networking so the worker can reach Ollama on 127.0.0.1 without
-    # Ollama ever binding beyond loopback. The alternative — binding Ollama
-    # to 0.0.0.0 and firewalling it — leaves an unauthenticated GPU endpoint
-    # one bad ufw rule away from the LAN. Linux-only, which is fine: this
-    # only ever runs on the ZBook.
-    network_mode: host
     environment:
-      # Dialled by address, not by name: on the host network there is no
-      # compose DNS. Deliberately NOT 127.0.0.1:6379, which on this machine
-      # belongs to an unrelated Redis instance.
-      REDIS_URL: redis://172.28.0.10:6379/0
-      OLLAMA_URL: http://127.0.0.1:11434
+      # On the compose network, so plain service discovery works.
+      REDIS_URL: redis://redis:6379/0
+      # FreeLLMAPI is a separate compose project, so it is reached through
+      # the host. Its port must be published on 0.0.0.0 (its default here);
+      # bound to 127.0.0.1 it would be invisible from this container.
+      LLM_URL: http://host.docker.internal:3001/v1
+    extra_hosts:
+      # Plain Docker on Linux doesn't define host.docker.internal; this maps
+      # it to the host's address on the docker bridge.
+      - "host.docker.internal:host-gateway"
     depends_on:
       redis:
         condition: service_healthy
     restart: unless-stopped
-
-networks:
-  default:
-    # Private to this project. cloudflared is NOT attached here; it reaches
-    # the api service through the published port above.
-    name: alexa-ollama
-    ipam:
-      config:
-        # Pinned so the worker's REDIS_URL stays valid across recreations.
-        # If this subnet clashes with something on the ZBook, change it here
-        # and in the worker's REDIS_URL together.
-        - subnet: 172.28.0.0/24
-          gateway: 172.28.0.1
