@@ -187,12 +187,19 @@ Details that matter if you touch this:
 
 Two constraints shaped the model:
 
-- `ChatIntent` uses an `AMAZON.SearchQuery` slot, which **cannot take a bare `{query}` sample** — it requires a carrier phrase, hence "ask {query}", "tell me {query}". A genuine constraint of the slot type, not a style choice.
+- `ChatIntent` uses an `AMAZON.SearchQuery` slot. Amazon requires every **intent** sample for that slot to carry a carrier phrase, hence "ask {query}", "tell me {query}"; a bare `{query}` there fails the build. The one exception is a **slot sample**, the reply to a slot elicitation, and follow-ups are built on it:
 
-  The consequence is that the sample list *is* the set of ways a question can be asked, and anything outside it falls to `AMAZON.FallbackIntent` and answers "Sorry, I didn't catch that". The list covers the common question openers — what/who/where/when/why/how/which, plus explain, define, look up and friends — and should grow whenever a natural phrasing is found to miss. Note the failure is indistinguishable, by ear, from an empty slot: only the console's Skill I/O panel tells you whether `ChatIntent` or `AMAZON.FallbackIntent` was matched.
+  - Every turn that waits for a new question returns `Dialog.ElicitSlot` for `ChatIntent.query` (`skill._listen_for_question`). That covers the welcome, a finished answer, "start over", help, "didn't catch that" and "nothing pending". The slot's only sample is `{query}`, so the user's next sentence is taken whole, however it is worded. Without this, every follow-up had to start with one of the carrier phrases.
+  - Turns waiting for "continue" ("still working", "say continue to hear the rest") do **not** elicit. Eliciting there would bias Alexa into hearing "continue" as a new question, which would supersede the pending answer.
+  - `ElicitSlot` is legal only because the model declares a **dialog model** for `ChatIntent`. Its `delegationStrategy` is `SKILL_RESPONSE`, so Alexa never prompts on its own. Without the dialog model, Alexa rejects every response that carries the directive. `tests/test_interaction_model.py` pins three things: the dialog model, the bare slot sample, and that the names the code elicits exist in the model.
+  - While a slot is being elicited, Alexa leans towards hearing any reply as its value, and Amazon doesn't document that "stop" or "start over" still reach their own intents then. So `ChatHandler` honours those exact replies when they arrive as a question (`_STOP_PHRASES`, `_START_OVER_PHRASES`). Only whole-utterance matches count: "how do I stop a dripping tap" still goes to the model.
+
+  The carrier phrases remain for opening with a question in one breath ("Alexa, ask advanced home ai what is …") and for asking a new question mid-"continue". At those points the sample list *is* the set of ways a question can be asked. Anything outside it falls to `AMAZON.FallbackIntent` and gets "Sorry, I didn't catch that", which by ear is indistinguishable from an empty slot. Only the console's Skill I/O panel tells you whether `ChatIntent` or `AMAZON.FallbackIntent` was matched.
 - `ContinueIntent` (plus `AMAZON.YesIntent`) is what makes deferral and chunking work. Removing it would strand any answer that misses its wait window.
 - `AMAZON.StartOverIntent` is the only way to clear conversation history, which outlives the session. Removing it would leave the TTL as the sole escape from a conversation that has gone wrong.
 
 A new intent ships by two separate routes: the handler with `docker compose up -d --build`, the model only by pasting it into the console and **Build Model**, per locale. Deploying the code alone leaves Alexa unable to match the intent, which sounds exactly like "Sorry, I didn't catch that".
+
+For the dialog model the order matters: **build the model first, then deploy the code.** Old code ignores a dialog model it doesn't use. New code returning `Dialog.ElicitSlot` to a model without one makes Alexa reject the response, on every turn in between.
 
 `skill._slot_value` reads both the modern `slotValue` field and the legacy `value`, so a change on Amazon's side can't silently turn every question into "I didn't catch that".

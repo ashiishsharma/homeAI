@@ -183,6 +183,8 @@ curl -s -o /dev/null -w 'chat blocked: %{http_code}\n' -X POST -d '{}' \
 
 - *Test*: enable testing in **Development**, then say *"open advanced home ai"*. It should answer *"Advanced Home AI here. What would you like to ask?"* That greeting is how you know this skill opened, and not another one on the same device.
 
+  Then check follow-ups. After an answer, ask something that starts with none of the sample phrases, for example *"and for a soft yolk"* after an egg question. It should be answered, not met with "Sorry, I didn't catch that". In the Skill I/O panel the request shows `ChatIntent` with `dialogState` `IN_PROGRESS`. Also check that *"stop"* still ends the session.
+
 **Check the invocation name doesn't collide.** Another skill on the same Echo Dot is invoked with a phrase this one contains. Say each invocation a few times and confirm the greeting each time. If Alexa routes "advanced home ai" to the other skill, or the other way round, change this skill's invocation name, then re-upload and rebuild the model.
 
 Expected first-run behaviour: a question that takes longer than `FIRST_WAIT_S` (5.5s) answers with *"I'm still working on that. Say continue when you're ready"*. Say **continue** to collect it. That's the design working, not a failure. A long answer is likewise spoken across turns, prompting *"Say continue to hear the rest."*
@@ -230,6 +232,10 @@ docker compose exec worker python -c \
 The timeout must print as `None`. Any number is shorter than `LAN_WAIT_S` and will break the `/chat` path even if the worker looks healthy.
 
 **A new intent does nothing, and Alexa says "Sorry, I didn't catch that."** Code and the interaction model deploy by entirely different routes. `git pull` plus `docker compose up -d --build` ships the handler, but does nothing for the model. Until `alexa/interaction-model.json` has been pasted into the console and **Build Model** has *finished*, for each locale, the utterance falls through to `AMAZON.FallbackIntent`. The console's Skill I/O panel settles it: `request.intent.name` reads `AMAZON.FallbackIntent` while the model is stale.
+
+**The greeting or every finished answer ends in "There was a problem with the requested skill's response".** Those turns carry `Dialog.ElicitSlot`, which Alexa accepts only if the model has its dialog model. The code was deployed ahead of the interaction model. Paste `alexa/interaction-model.json` and **Build Model** for each locale.
+
+**A follow-up without a sample phrase gets "Sorry, I didn't catch that".** Either the model is stale (as above), or the follow-up came while the skill was waiting for "continue". Only turns that wait for a new question accept free-form speech.
 
 **Alexa opens the wrong skill.** See the invocation-name check in step 5.
 

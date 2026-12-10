@@ -8,9 +8,10 @@ import pytest
 from ask_sdk_core.serialize import DefaultSerializer
 from ask_sdk_model import RequestEnvelope
 
-from advanced_home_ai.jobs import JobStore
+from advanced_home_ai.jobs import QUEUE_KEY, JobStore
 from advanced_home_ai.skill import (
     FORGOTTEN,
+    GOODBYE,
     MORE_TO_COME,
     NOTHING_PENDING,
     STILL_THINKING,
@@ -98,12 +99,16 @@ def chat(
 
 
 def cont(attributes: dict | None = None) -> dict:
+    return intent("ContinueIntent", attributes)
+
+
+def intent(name: str, attributes: dict | None = None) -> dict:
     return _envelope(
         {
             "type": "IntentRequest",
             "requestId": "r2",
             "locale": "en-GB",
-            "intent": {"name": "ContinueIntent", "slots": {}},
+            "intent": {"name": name, "slots": {}},
         },
         attributes,
     )
@@ -114,8 +119,31 @@ class Turn:
 
     def __init__(self, response_envelope) -> None:
         self.attributes = response_envelope.session_attributes or {}
-        ssml = response_envelope.response.output_speech.ssml
+        response = response_envelope.response
+        ssml = response.output_speech.ssml
         self.speech = re.sub(r"</?speak>", "", ssml).strip()
+        self.ends_session = bool(response.should_end_session)
+        self.directives = response.directives or []
+
+
+def listens_for_a_question(turn: Turn) -> bool:
+    """True when the turn elicits ChatIntent's query slot.
+
+    Alexa then takes the user's next sentence whole as the slot's value, so a
+    follow-up needs none of ChatIntent's carrier phrases ("what is", "tell
+    me", ...) to be heard as a question.
+    """
+    return any(
+        getattr(d, "object_type", None) == "Dialog.ElicitSlot"
+        and d.slot_to_elicit == "query"
+        and d.updated_intent is not None
+        and d.updated_intent.name == "ChatIntent"
+        for d in turn.directives
+    )
+
+
+def queued_jobs(store: JobStore) -> int:
+    return store._redis.llen(QUEUE_KEY)
 
 
 @pytest.fixture
@@ -274,6 +302,106 @@ def test_new_question_supersedes_an_unfinished_one(skill, store):
     # The stale answer must not be spoken against the new question.
     assert second.speech == STILL_THINKING
     assert second.attributes["pending_job"] != old_job
+
+
+# --- natural follow-ups ----------------------------------------------------
+#
+# ChatIntent's carrier phrases are only needed for Alexa to *recognise* a
+# question. Whenever the skill is waiting for a new one, it elicits the query
+# slot instead, and the next sentence is taken whole, however it is worded.
+
+
+def test_launch_listens_for_a_question_without_starter_words(skill):
+    assert listens_for_a_question(invoke(skill, launch()))
+
+
+def test_complete_answer_listens_for_a_natural_follow_up(skill, store):
+    worker = fake_worker(store, "Boil it for seven minutes.")
+    turn = invoke(skill, chat("how long should I boil an egg"))
+    worker.join(timeout=2)
+
+    assert turn.speech == "Boil it for seven minutes."
+    assert listens_for_a_question(turn)
+    assert not turn.ends_session
+
+
+def test_deferred_answer_waits_for_continue_not_a_question(skill):
+    """While an answer is still coming, "continue" has to reach
+    ContinueIntent. Eliciting the query slot here would bias Alexa towards
+    hearing it as a new question, which would supersede the pending one."""
+    turn = invoke(skill, chat("something slow"))
+
+    assert turn.speech == STILL_THINKING
+    assert not listens_for_a_question(turn)
+
+
+def test_partial_answer_waits_for_continue_until_the_last_piece(skill, store):
+    answer = " ".join(f"This is sentence number {i}." for i in range(60))
+    worker = fake_worker(store, answer)
+    turn = invoke(skill, chat("tell me everything"))
+    worker.join(timeout=2)
+
+    for _ in range(50):
+        if not turn.attributes.get("answer_job"):
+            break
+        assert turn.speech.endswith(MORE_TO_COME)
+        assert not listens_for_a_question(turn)
+        turn = invoke(skill, cont(turn.attributes))
+
+    assert not turn.speech.endswith(MORE_TO_COME)
+    assert listens_for_a_question(turn)
+
+
+@pytest.mark.parametrize(
+    "request_envelope",
+    [
+        pytest.param(cont(), id="nothing-pending"),
+        pytest.param(start_over(), id="start-over"),
+        pytest.param(intent("AMAZON.HelpIntent"), id="help"),
+        pytest.param(intent("AMAZON.FallbackIntent"), id="fallback"),
+        pytest.param(chat(""), id="empty-question"),
+    ],
+)
+def test_every_turn_that_asks_for_a_question_listens_for_one(skill, request_envelope):
+    assert listens_for_a_question(invoke(skill, request_envelope))
+
+
+@pytest.mark.parametrize("said", ["stop", "Cancel.", "never mind", "goodbye", "exit"])
+def test_stop_heard_as_a_question_still_ends_the_session(skill, store, said):
+    """While the query slot is being elicited, Alexa biases towards hearing
+    the reply as the slot's value, and Amazon's docs don't promise that
+    "stop" still reaches StopIntent. If it arrives as the question instead,
+    it must still end the session, not go to the model and keep the user
+    talking to a skill they asked to leave."""
+    turn = invoke(skill, chat(said))
+
+    assert turn.speech == GOODBYE
+    assert turn.ends_session
+    assert queued_jobs(store) == 0
+
+
+def test_start_over_heard_as_a_question_still_forgets(skill, store):
+    """Same risk as stop: heard as a question, "start over" would go to the
+    model, which would cheerfully agree while the history stayed put."""
+    worker = fake_worker(store, "Boil it for seven minutes.")
+    invoke(skill, chat("how long should I boil an egg"))
+    worker.join(timeout=2)
+
+    turn = invoke(skill, chat("Start over."))
+    assert turn.speech == FORGOTTEN
+    assert queued_jobs(store) == 0
+
+    invoke(skill, chat("and for a soft yolk"))
+    queued = store.take(timeout_s=1)
+    assert queued is not None
+    assert queued.history == []
+
+
+def test_a_question_merely_containing_stop_still_goes_to_the_model(skill, store):
+    turn = invoke(skill, chat("how do I stop a dripping tap"))
+
+    assert turn.speech == STILL_THINKING
+    assert queued_jobs(store) == 1
 
 
 def test_full_length_answer_is_delivered_verbatim_at_production_settings():
