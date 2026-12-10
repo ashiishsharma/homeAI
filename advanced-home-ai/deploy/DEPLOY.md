@@ -177,7 +177,7 @@ curl -s -o /dev/null -w 'chat blocked: %{http_code}\n' -X POST -d '{}' \
 
 - *Build → Interaction Model → JSON Editor*: paste `alexa/interaction-model.json`, then **Save** and **Build Model**, for **every locale** the skill has. Nothing in this repo deploys it for you. Its invocation name is `advanced home ai`.
 - *Build → Endpoint*: choose **HTTPS** and set the URL to `https://advanced-ai.example.com/alexa/<ENDPOINT_TOKEN>`. For the certificate, select *"My development endpoint is a sub-domain of a domain that has a wildcard certificate from a certificate authority"*.
-- *Distribution*: copy the text from `alexa/skill-manifest.example.json`: *One Sentence Description* from `summary`, *Detailed Description* from `description`, and the three *Example Phrases*. Upload `alexa/icon-108.png` and `alexa/icon-512.png`; the page won't save without icons. None of this is required to test a development skill.
+- *Distribution*: copy the text from `alexa/skill-manifest.example.json`: *One Sentence Description* from `summary`, *Detailed Description* from `description`, and the three *Example Phrases*. Upload `alexa/icon-108.png` and `alexa/icon-512.png`; the page won't save without icons. They're purple and labelled "ADVANCED", unlike the other skill's navy "Home AI" icons, so the two skills can be told apart in the Alexa app. None of this is required to test a development skill.
 
   Example phrases are validated: each must begin with the wake word and invocation name, and the rest must match a sample utterance in the model.
 
