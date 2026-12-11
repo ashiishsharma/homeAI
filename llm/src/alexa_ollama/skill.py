@@ -4,14 +4,23 @@ Alexa is used purely as speech-to-text and text-to-speech: a turn hands the
 transcript to the queue and speaks back whatever is ready. No handler blocks
 on generation for longer than its wait budget, and no answer is ever
 shortened — one too long for a single response is spoken across turns.
+
+Every turn that waits for a new question elicits ChatIntent's query slot, so
+the user's next sentence is taken whole, however it is worded. ChatIntent's
+carrier phrases ("what is", "tell me", ...) are then needed only to open with
+a question in one breath ("ask home ai what is ..."). Turns waiting
+for "continue" do not elicit, or "continue" would be heard as a question.
 """
 
 import logging
+import re
 
 from ask_sdk_core.dispatch_components import AbstractExceptionHandler, AbstractRequestHandler
 from ask_sdk_core.handler_input import HandlerInput
 from ask_sdk_core.skill_builder import SkillBuilder
 from ask_sdk_core.utils import is_intent_name, is_request_type
+from ask_sdk_model import Intent, IntentConfirmationStatus, Slot, SlotConfirmationStatus
+from ask_sdk_model.dialog import ElicitSlotDirective
 
 from . import progressive
 from .agent import trim_history
@@ -40,6 +49,35 @@ PENDING_JOB_KEY = "pending_job"
 PENDING_UTTERANCE_KEY = "pending_utterance"
 ANSWER_JOB_KEY = "answer_job"
 CHUNK_INDEX_KEY = "chunk_index"
+
+# Must match alexa/interaction-model.json, which declares the dialog model
+# that makes eliciting this slot legal. test_interaction_model.py pins it.
+CHAT_INTENT = "ChatIntent"
+QUERY_SLOT = "query"
+
+# While the query slot is being elicited, Alexa biases towards hearing any
+# reply as the slot's value, and Amazon doesn't document that "stop" or
+# "start over" still reach their own intents then. These exact replies are
+# therefore honoured even when they arrive as a question.
+_STOP_PHRASES = frozenset(
+    {
+        "stop",
+        "cancel",
+        "exit",
+        "quit",
+        "goodbye",
+        "good bye",
+        "bye",
+        "never mind",
+        "nevermind",
+        "that's all",
+        "that is all",
+        "no thanks",
+        "no thank you",
+    }
+)
+_START_OVER_PHRASES = frozenset({"start over", "start again", "restart", "reset"})
+_NOT_WORDS = re.compile(r"[^\w' ]+")
 
 
 def _session_id(handler_input: HandlerInput) -> str:
@@ -85,6 +123,31 @@ def _slot_value(handler_input: HandlerInput, name: str) -> str | None:
     return getattr(slot_value, "value", None) or getattr(slot, "value", None)
 
 
+def _listen_for_question(handler_input: HandlerInput, speech: str):
+    """Speak, then take the user's next sentence whole as a new question.
+
+    Eliciting the query slot is what lifts the carrier-phrase requirement:
+    Amazon allows a bare SearchQuery utterance only as the answer to a slot
+    elicitation. The directive is legal from any request, LaunchRequest
+    included, because ``updated_intent`` names the intent to switch to.
+    """
+    elicit = ElicitSlotDirective(
+        slot_to_elicit=QUERY_SLOT,
+        updated_intent=Intent(
+            name=CHAT_INTENT,
+            confirmation_status=IntentConfirmationStatus.NONE,
+            slots={
+                QUERY_SLOT: Slot(name=QUERY_SLOT, confirmation_status=SlotConfirmationStatus.NONE)
+            },
+        ),
+    )
+    return handler_input.response_builder.speak(speech).ask(REPROMPT).add_directive(elicit).response
+
+
+def _normalise(utterance: str) -> str:
+    return " ".join(_NOT_WORDS.sub(" ", utterance.lower()).split())
+
+
 def _speak_chunk(handler_input: HandlerInput, chunks: list[str], index: int):
     """Speak one piece of an answer, offering the rest if there is more."""
     attributes = handler_input.attributes_manager.session_attributes
@@ -99,7 +162,7 @@ def _speak_chunk(handler_input: HandlerInput, chunks: list[str], index: int):
 
     attributes[ANSWER_JOB_KEY] = None
     attributes[CHUNK_INDEX_KEY] = 0
-    return handler_input.response_builder.speak(speech).ask(REPROMPT).response
+    return _listen_for_question(handler_input, speech)
 
 
 def _deliver(handler_input: HandlerInput, store: JobStore, settings: Settings, wait_s: float):
@@ -154,7 +217,7 @@ class LaunchHandler(AbstractRequestHandler):
                 CHUNK_INDEX_KEY: 0,
             }
         )
-        return handler_input.response_builder.speak(WELCOME).ask(REPROMPT).response
+        return _listen_for_question(handler_input, WELCOME)
 
 
 class ChatHandler(AbstractRequestHandler):
@@ -163,12 +226,18 @@ class ChatHandler(AbstractRequestHandler):
         self._s = settings
 
     def can_handle(self, handler_input: HandlerInput) -> bool:
-        return is_intent_name("ChatIntent")(handler_input)
+        return is_intent_name(CHAT_INTENT)(handler_input)
 
     def handle(self, handler_input: HandlerInput):
-        utterance = _slot_value(handler_input, "query")
+        utterance = _slot_value(handler_input, QUERY_SLOT)
         if not utterance:
-            return handler_input.response_builder.speak(UNCLEAR).ask(REPROMPT).response
+            return _listen_for_question(handler_input, UNCLEAR)
+
+        said = _normalise(utterance)
+        if said in _STOP_PHRASES:
+            return _goodbye(handler_input)
+        if said in _START_OVER_PHRASES:
+            return _start_over(handler_input, self._store)
 
         attributes = handler_input.attributes_manager.session_attributes
 
@@ -219,7 +288,30 @@ class ContinueHandler(AbstractRequestHandler):
         if attributes.get(PENDING_JOB_KEY):
             return _deliver(handler_input, self._store, self._s, self._s.followup_wait_s)
 
-        return handler_input.response_builder.speak(NOTHING_PENDING).ask(REPROMPT).response
+        return _listen_for_question(handler_input, NOTHING_PENDING)
+
+
+def _start_over(handler_input: HandlerInput, store: JobStore):
+    store.clear_history(_history_key(handler_input))
+
+    attributes = handler_input.attributes_manager.session_attributes
+    pending = attributes.get(PENDING_JOB_KEY)
+    if pending:
+        # Or the abandoned question's answer could still surface later.
+        store.discard(pending)
+    attributes.update(
+        {
+            PENDING_JOB_KEY: None,
+            PENDING_UTTERANCE_KEY: None,
+            ANSWER_JOB_KEY: None,
+            CHUNK_INDEX_KEY: 0,
+        }
+    )
+    return _listen_for_question(handler_input, FORGOTTEN)
+
+
+def _goodbye(handler_input: HandlerInput):
+    return handler_input.response_builder.speak(GOODBYE).set_should_end_session(True).response
 
 
 class StartOverHandler(AbstractRequestHandler):
@@ -237,22 +329,7 @@ class StartOverHandler(AbstractRequestHandler):
         return is_intent_name("AMAZON.StartOverIntent")(handler_input)
 
     def handle(self, handler_input: HandlerInput):
-        self._store.clear_history(_history_key(handler_input))
-
-        attributes = handler_input.attributes_manager.session_attributes
-        pending = attributes.get(PENDING_JOB_KEY)
-        if pending:
-            # Or the abandoned question's answer could still surface later.
-            self._store.discard(pending)
-        attributes.update(
-            {
-                PENDING_JOB_KEY: None,
-                PENDING_UTTERANCE_KEY: None,
-                ANSWER_JOB_KEY: None,
-                CHUNK_INDEX_KEY: 0,
-            }
-        )
-        return handler_input.response_builder.speak(FORGOTTEN).ask(REPROMPT).response
+        return _start_over(handler_input, self._store)
 
 
 class HelpHandler(AbstractRequestHandler):
@@ -260,7 +337,7 @@ class HelpHandler(AbstractRequestHandler):
         return is_intent_name("AMAZON.HelpIntent")(handler_input)
 
     def handle(self, handler_input: HandlerInput):
-        return handler_input.response_builder.speak(HELP).ask(REPROMPT).response
+        return _listen_for_question(handler_input, HELP)
 
 
 class StopHandler(AbstractRequestHandler):
@@ -270,7 +347,7 @@ class StopHandler(AbstractRequestHandler):
         )(handler_input)
 
     def handle(self, handler_input: HandlerInput):
-        return handler_input.response_builder.speak(GOODBYE).set_should_end_session(True).response
+        return _goodbye(handler_input)
 
 
 class FallbackHandler(AbstractRequestHandler):
@@ -278,7 +355,7 @@ class FallbackHandler(AbstractRequestHandler):
         return is_intent_name("AMAZON.FallbackIntent")(handler_input)
 
     def handle(self, handler_input: HandlerInput):
-        return handler_input.response_builder.speak(UNCLEAR).ask(REPROMPT).response
+        return _listen_for_question(handler_input, UNCLEAR)
 
 
 class SessionEndedHandler(AbstractRequestHandler):

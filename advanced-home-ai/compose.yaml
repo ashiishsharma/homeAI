@@ -1,0 +1,86 @@
+name: advanced-home-ai
+
+# Shares nothing with any other compose project on the ZBook: the project
+# name alone keeps every container, image, network and volume separate, so
+# there is deliberately no `container_name:` and no explicitly named network.
+#
+# Two things are deliberately NOT here:
+#   - FreeLLMAPI, a standalone stack (../freellmapi) that outlives any one
+#     consumer. The worker reaches it through its published host port.
+#   - the existing cloudflared container, which stays on its own network and
+#     reaches the api service through its published port. See
+#     deploy/cloudflared-ingress.yml for the rule that points the tunnel here.
+
+services:
+  redis:
+    image: redis:7-alpine
+    # Pure scratch state: jobs, answers, and session history all carry TTLs,
+    # so persistence would only add wear to the disk.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # No `ports:` on purpose. The ZBook runs other Redis instances, so
+    # publishing 6379 would either fail to bind or, worse, leave a service
+    # pointing at whichever instance owns the port. Reachable only from this
+    # project's network, never from the host or the LAN.
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build: .
+    # --no-access-log is required, not cosmetic: the endpoint token rides in
+    # the URL path, and uvicorn's access log would write it to disk on every
+    # single request. The app logs its own lines without the path.
+    command:
+      - uvicorn
+      - advanced_home_ai.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --workers
+      - "1"
+      - --no-access-log
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      # Host port 8081, because another Alexa stack on the ZBook already
+      # publishes 8080. Inside the container it is still 8080.
+      #
+      # Published on all interfaces deliberately. Two consumers, by design:
+      #   - the cloudflared container, which shares no network with this
+      #     project and reaches the host at localhost:8081 (it runs with host
+      #     networking); and
+      #   - other services on the home LAN, which call /chat directly rather
+      #     than going out through the tunnel.
+      # Do not narrow this to loopback or to the docker bridge: either would
+      # break both of those.
+      - "8081:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: ["python", "-m", "advanced_home_ai.worker"]
+    env_file: .env
+    environment:
+      # On the compose network, so plain service discovery works.
+      REDIS_URL: redis://redis:6379/0
+    # LLM_URL comes from .env (default http://host.docker.internal:3001/v1).
+    # FreeLLMAPI is a separate compose project, so it is reached through the
+    # host: its port must be published on 0.0.0.0 (its default), and a host
+    # firewall must let this project's subnet reach port 3001 -- see
+    # deploy/DEPLOY.md step 3.
+    extra_hosts:
+      # Plain Docker on Linux doesn't define host.docker.internal; this maps
+      # it to the host's address on the docker bridge.
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped

@@ -312,6 +312,12 @@ unsigned body — exactly the intended behaviour of the two gates.
 - *Test*: enable testing in **Development**, then say
   *"open home ai"* followed by a question.
 
+  Then check follow-ups. After an answer, ask something that starts with none
+  of the sample phrases, for example *"and for a soft yolk"* after an egg
+  question. It should be answered, not met with "Sorry, I didn't catch that".
+  In the Skill I/O panel the request shows `ChatIntent` with `dialogState`
+  `IN_PROGRESS`. Also check that *"stop"* still ends the session.
+
 The invocation name is `home ai`, set in the interaction model. If Alexa
 mishears it as a word rather than two letters, try `home a. i.` instead —
 Amazon's convention is that an abbreviation meant to be spoken letter by letter
@@ -403,6 +409,17 @@ Rebuild **per locale**: building `en-US` changes nothing for a device set to
 `AMAZON.FallbackIntent` while the model is stale and the real intent name once
 the rebuild lands. This is what broke `AMAZON.StartOverIntent` when it was
 added, with the code already correctly deployed.
+
+**The greeting or every finished answer ends in "There was a problem with the
+requested skill's response".** Those turns carry `Dialog.ElicitSlot`, which
+Alexa accepts only if the model has its dialog model. The code was deployed
+ahead of the interaction model. Paste `alexa/interaction-model.json` and
+**Build Model** for each locale.
+
+**A follow-up without a sample phrase gets "Sorry, I didn't catch that".**
+Either the model is stale (as above), or the follow-up came while the skill was
+waiting for "continue". Only turns that wait for a new question accept
+free-form speech.
 
 **Alexa says the skill is unresponsive.** Distinguish two cases: if `/chat`
 works but Alexa doesn't, the problem is the tunnel, the endpoint URL or the

@@ -1,0 +1,77 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "locales": {
+        "en-US": {
+          "name": "REPLACE_WITH_SKILL_DISPLAY_NAME",
+          "summary": "Ask questions and get answers from capable cloud language models, through a service on your own home server. Questions are sent to third-party AI providers.",
+          "description": "Advanced Home AI answers your questions using capable cloud language models, reached through a FreeLLMAPI service running on the developer's own home server. Your questions, and the last few exchanges of the conversation, are sent to third-party AI providers to be answered.\n\nAsk a question and Alexa reads back the answer. If an answer takes more than a moment, Advanced Home AI will say it is still working, and you can say \"continue\" to hear it once it is ready. Long answers are read out across several turns, so say \"continue\" again for the rest.\n\nQuestions that depend on current information, such as today's weather, the latest news or a current price, trigger a web search first, so the answer is not limited to what the model already knew.\n\nFollow-up questions keep their context. Ask how long to boil an egg, then just ask \"and how long for a soft yolk?\". Say \"start over\" to forget the conversation, and \"stop\" or \"cancel\" when you are done.",
+          "examplePhrases": [
+            "Alexa, open advanced home ai",
+            "Alexa, ask advanced home ai what is the capital of France",
+            "Alexa, ask advanced home ai what is the weather today"
+          ],
+          "keywords": [
+            "assistant",
+            "questions",
+            "answers",
+            "llm",
+            "ai"
+          ],
+          "smallIconUri": "REPLACE_WITH_108x108_PNG_URL",
+          "largeIconUri": "REPLACE_WITH_512x512_PNG_URL"
+        },
+        "en-IN": {
+          "name": "REPLACE_WITH_SKILL_DISPLAY_NAME",
+          "summary": "Ask questions and get answers from capable cloud language models, through a service on your own home server. Questions are sent to third-party AI providers.",
+          "description": "Advanced Home AI answers your questions using capable cloud language models, reached through a FreeLLMAPI service running on the developer's own home server. Your questions, and the last few exchanges of the conversation, are sent to third-party AI providers to be answered.\n\nAsk a question and Alexa reads back the answer. If an answer takes more than a moment, Advanced Home AI will say it is still working, and you can say \"continue\" to hear it once it is ready. Long answers are read out across several turns, so say \"continue\" again for the rest.\n\nQuestions that depend on current information, such as today's weather, the latest news or a current price, trigger a web search first, so the answer is not limited to what the model already knew.\n\nFollow-up questions keep their context. Ask how long to boil an egg, then just ask \"and how long for a soft yolk?\". Say \"start over\" to forget the conversation, and \"stop\" or \"cancel\" when you are done.",
+          "examplePhrases": [
+            "Alexa, open advanced home ai",
+            "Alexa, ask advanced home ai what is the capital of India",
+            "Alexa, ask advanced home ai what is the weather today"
+          ],
+          "keywords": [
+            "assistant",
+            "questions",
+            "answers",
+            "llm",
+            "ai"
+          ],
+          "smallIconUri": "REPLACE_WITH_108x108_PNG_URL",
+          "largeIconUri": "REPLACE_WITH_512x512_PNG_URL"
+        }
+      },
+      "isAvailableWorldwide": false,
+      "distributionCountries": [],
+      "distributionMode": "PRIVATE",
+      "category": "KNOWLEDGE_AND_TRIVIA",
+      "testingInstructions": "Personal skill. The endpoint runs on the developer's own home server and is not intended for public certification."
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "https://REPLACE_WITH_YOUR_HOST/alexa/REPLACE_WITH_ENDPOINT_TOKEN",
+          "sslCertificateType": "Wildcard"
+        }
+      }
+    },
+    "privacyAndCompliance": {
+      "allowsPurchases": false,
+      "usesPersonalInfo": false,
+      "isChildDirected": false,
+      "isExportCompliant": true,
+      "containsAds": false,
+      "locales": {
+        "en-US": {
+          "privacyPolicyUrl": "",
+          "termsOfUseUrl": ""
+        },
+        "en-IN": {
+          "privacyPolicyUrl": "",
+          "termsOfUseUrl": ""
+        }
+      }
+    }
+  }
+}
