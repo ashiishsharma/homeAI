@@ -1,0 +1,77 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "locales": {
+        "en-US": {
+          "name": "Home Box",
+          "summary": "Keep track of what's stored around your house, in a Homebox inventory on your own home server. Sentences about what you added or used up are read by a language model, which may be a cloud provider.",
+          "description": "Home Box keeps a voice-run inventory of everything stored in your house, from groceries to tools, clothes and jewellery, in Homebox, an inventory app running on the developer's own home server.\n\nTell it what you put away (\"I bought two packets of milk, in the fridge\"), what you used up (\"I finished the eggs\"), and ask what's in a place (\"what's in the fridge\") or where something is (\"where is the drill\"). Everything saved is read back, and \"undo that\" takes back the last sentence.\n\nSentences about adding and using up are sent to a language model through the household's FreeLLMAPI service, which may route them to a third-party cloud AI provider to be understood. Finding and listing never leave the house.\n\nIf understanding a sentence takes more than a moment, Home Box says it is still working, and you can say \"continue\" when you're ready. Say \"that's all\" or \"stop\" when you are done.",
+          "examplePhrases": [
+            "Alexa, open home box",
+            "Alexa, ask home box where the drill is",
+            "Alexa, ask home box what's in the fridge"
+          ],
+          "keywords": [
+            "inventory",
+            "groceries",
+            "pantry",
+            "storage",
+            "homebox"
+          ],
+          "smallIconUri": "REPLACE_WITH_108x108_PNG_URL",
+          "largeIconUri": "REPLACE_WITH_512x512_PNG_URL"
+        },
+        "en-IN": {
+          "name": "Home Box",
+          "summary": "Keep track of what's stored around your house, in a Homebox inventory on your own home server. Sentences about what you added or used up are read by a language model, which may be a cloud provider.",
+          "description": "Home Box keeps a voice-run inventory of everything stored in your house, from groceries to tools, clothes and jewellery, in Homebox, an inventory app running on the developer's own home server.\n\nTell it what you put away (\"I bought two packets of milk, in the fridge\"), what you used up (\"I finished the eggs\"), and ask what's in a place (\"what's in the fridge\") or where something is (\"where is the drill\"). Everything saved is read back, and \"undo that\" takes back the last sentence.\n\nSentences about adding and using up are sent to a language model through the household's FreeLLMAPI service, which may route them to a third-party cloud AI provider to be understood. Finding and listing never leave the house.\n\nIf understanding a sentence takes more than a moment, Home Box says it is still working, and you can say \"continue\" when you're ready. Say \"that's all\" or \"stop\" when you are done.",
+          "examplePhrases": [
+            "Alexa, open home box",
+            "Alexa, ask home box where the drill is",
+            "Alexa, ask home box what's in the fridge"
+          ],
+          "keywords": [
+            "inventory",
+            "groceries",
+            "pantry",
+            "storage",
+            "homebox"
+          ],
+          "smallIconUri": "REPLACE_WITH_108x108_PNG_URL",
+          "largeIconUri": "REPLACE_WITH_512x512_PNG_URL"
+        }
+      },
+      "isAvailableWorldwide": false,
+      "distributionCountries": [],
+      "distributionMode": "PRIVATE",
+      "category": "ORGANIZERS_AND_ASSISTANTS",
+      "testingInstructions": "Personal skill. The endpoint runs on the developer's own home server and is not intended for public certification."
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "https://homebox.example.com/alexa/<ENDPOINT_TOKEN>",
+          "sslCertificateType": "Wildcard"
+        }
+      }
+    },
+    "privacyAndCompliance": {
+      "allowsPurchases": false,
+      "usesPersonalInfo": false,
+      "isChildDirected": false,
+      "isExportCompliant": true,
+      "containsAds": false,
+      "locales": {
+        "en-US": {
+          "privacyPolicyUrl": "",
+          "termsOfUseUrl": ""
+        },
+        "en-IN": {
+          "privacyPolicyUrl": "",
+          "termsOfUseUrl": ""
+        }
+      }
+    }
+  }
+}

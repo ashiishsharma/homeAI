@@ -274,6 +274,14 @@ def test_list_of_an_ambiguous_place_asks_which(session):
     assert session.attributes["question"] is None
 
 
+@pytest.mark.parametrize("heard", ["rice is left", "rice do we have", "rice"])
+def test_find_intent_slot_drops_trailing_words(session, heard):
+    # "how much {item}" can hand over "rice is left" as the item.
+    assert session.intent("FindIntent", item=heard).speech.startswith(
+        "You have 1 kilo of rice, in the pantry."
+    )
+
+
 def test_find_story(session):
     assert session.intent("FindIntent", item="the drill").speech == (
         f"The drill is in the attic. {ANYTHING_ELSE}"

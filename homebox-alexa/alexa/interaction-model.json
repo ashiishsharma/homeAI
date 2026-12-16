@@ -1,0 +1,282 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "home box",
+      "intents": [
+        {
+          "name": "AddIntent",
+          "slots": [
+            {
+              "name": "text",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "i bought {text}",
+            "we bought {text}",
+            "i've bought {text}",
+            "i have bought {text}",
+            "add {text}",
+            "please add {text}",
+            "i'm adding {text}",
+            "i am adding {text}",
+            "i'm putting {text}",
+            "i am putting {text}",
+            "i put {text}",
+            "we put {text}",
+            "i kept {text}",
+            "we kept {text}",
+            "i've kept {text}",
+            "i'm keeping {text}",
+            "i am keeping {text}",
+            "i'm storing {text}",
+            "i am storing {text}",
+            "i stored {text}",
+            "store {text}",
+            "i got {text}",
+            "we got {text}",
+            "i've got {text}",
+            "put away {text}",
+            "i put away {text}"
+          ]
+        },
+        {
+          "name": "UseIntent",
+          "slots": [
+            {
+              "name": "text",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "i used {text}",
+            "we used {text}",
+            "i've used {text}",
+            "i have used {text}",
+            "i took out {text}",
+            "we took out {text}",
+            "i took {text}",
+            "take out {text}"
+          ]
+        },
+        {
+          "name": "UseUpIntent",
+          "slots": [
+            {
+              "name": "text",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "i finished {text}",
+            "we finished {text}",
+            "i've finished {text}",
+            "i have finished {text}",
+            "i used up {text}",
+            "we used up {text}",
+            "remove {text}",
+            "please remove {text}",
+            "i removed {text}",
+            "i gave away {text}",
+            "we gave away {text}",
+            "i threw away {text}",
+            "we threw away {text}",
+            "i threw out {text}",
+            "we're out of {text}",
+            "we are out of {text}",
+            "i'm out of {text}",
+            "i am out of {text}",
+            "we ran out of {text}",
+            "i ran out of {text}",
+            "we've run out of {text}",
+            "we have run out of {text}",
+            "out of {text}",
+            "{text} is finished",
+            "{text} are finished",
+            "{text} is over",
+            "{text} are over",
+            "{text} is used up",
+            "{text} are used up",
+            "{text} is all gone",
+            "{text} are all gone",
+            "{text} has run out",
+            "{text} have run out"
+          ]
+        },
+        {
+          "name": "ListPlaceIntent",
+          "slots": [
+            {
+              "name": "place",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "what all items are available in {place}",
+            "what all items are there in {place}",
+            "what all is in {place}",
+            "what all is there in {place}",
+            "what all do we have in {place}",
+            "what items are in {place}",
+            "what items are there in {place}",
+            "what is available in {place}",
+            "what's available in {place}",
+            "what is there in {place}",
+            "what's there in {place}",
+            "what do we have in {place}",
+            "what do i have in {place}",
+            "what have we got in {place}",
+            "what is in {place}",
+            "what's in {place}",
+            "what is inside {place}",
+            "what's inside {place}",
+            "what is kept in {place}",
+            "what's kept in {place}",
+            "list everything in {place}",
+            "list the items in {place}",
+            "list {place}"
+          ]
+        },
+        {
+          "name": "FindIntent",
+          "slots": [
+            {
+              "name": "item",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "where is {item}",
+            "where's {item}",
+            "where are {item}",
+            "where did i keep {item}",
+            "where did i put {item}",
+            "where do we keep {item}",
+            "do we have any {item}",
+            "do we have {item}",
+            "do i have any {item}",
+            "do i have {item}",
+            "have we got any {item}",
+            "have we got {item}",
+            "is there any {item}",
+            "are there any {item}",
+            "how much {item}",
+            "how many {item}",
+            "find {item}",
+            "look for {item}",
+            "how much {item} is left",
+            "how many {item} are left",
+            "how much {item} do we have",
+            "how many {item} do we have",
+            "how much {item} is there",
+            "how many {item} are there",
+            "is there any {item} left",
+            "are there any {item} left"
+          ]
+        },
+        {
+          "name": "UndoIntent",
+          "slots": [],
+          "samples": [
+            "undo",
+            "undo that",
+            "undo it",
+            "that's wrong",
+            "that was wrong",
+            "scratch that",
+            "take that back"
+          ]
+        },
+        {
+          "name": "ContinueIntent",
+          "slots": [],
+          "samples": [
+            "continue",
+            "go on",
+            "carry on",
+            "keep going",
+            "are you done"
+          ]
+        },
+        {
+          "name": "AnswerIntent",
+          "slots": [
+            {
+              "name": "text",
+              "type": "AMAZON.SearchQuery",
+              "samples": [
+                "{text}"
+              ]
+            }
+          ],
+          "samples": [
+            "my answer is {text}",
+            "the answer is {text}"
+          ]
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        }
+      ],
+      "types": []
+    },
+    "dialog": {
+      "intents": [
+        {
+          "name": "AnswerIntent",
+          "delegationStrategy": "SKILL_RESPONSE",
+          "confirmationRequired": false,
+          "prompts": {},
+          "slots": [
+            {
+              "name": "text",
+              "type": "AMAZON.SearchQuery",
+              "elicitationRequired": true,
+              "confirmationRequired": false,
+              "prompts": {
+                "elicitation": "Elicit.Slot.AnswerIntent.text"
+              }
+            }
+          ]
+        }
+      ],
+      "delegationStrategy": "SKILL_RESPONSE"
+    },
+    "prompts": [
+      {
+        "id": "Elicit.Slot.AnswerIntent.text",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "What did you put away, use up, or want to find?"
+          }
+        ]
+      }
+    ]
+  }
+}
