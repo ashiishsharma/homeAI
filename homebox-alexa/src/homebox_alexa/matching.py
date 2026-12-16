@@ -24,12 +24,12 @@ def _key(word: str) -> str:
     return word
 
 
-def _words(text: str) -> list[str]:
+def split_words(text: str) -> list[str]:
     return re.sub(r"[^\w' ]+", " ", text.lower()).split()
 
 
 def normalise(text: str) -> str:
-    return " ".join(_key(w) for w in _words(text) if w not in _STOPWORDS)
+    return " ".join(_key(w) for w in split_words(text) if w not in _STOPWORDS)
 
 
 def same_name(a: str, b: str) -> bool:
@@ -56,7 +56,7 @@ def find_items(spoken: str, items: list[Item]) -> list[Item]:
 
 
 def _place_text(spoken: str) -> str:
-    words = [_SYNONYMS.get(w, w) for w in _words(spoken)]
+    words = [_SYNONYMS.get(w, w) for w in split_words(spoken)]
     return " " + normalise(" ".join(words)) + " "
 
 
