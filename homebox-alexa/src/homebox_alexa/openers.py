@@ -30,18 +30,25 @@ ADD_OPENERS = (
     "i'm adding", "i am adding", "i'm putting", "i am putting", "i put", "we put",
     "i kept", "we kept", "i've kept", "i'm keeping", "i am keeping", "i'm storing",
     "i am storing", "i stored", "store", "i got", "we got", "i've got", "put away",
-    "i put away",
+    "i put away", "we have bought", "we've bought", "i have kept", "we have kept",
+    "we've kept", "i have put", "i've put", "we have put", "we've put", "i have stored",
+    "i've stored", "we stored", "we've stored", "i placed", "we placed", "i've placed",
+    "i have placed", "i added", "we added", "i've added", "i have added",
 )  # fmt: skip
 REMOVE_OPENERS = (
     "i used", "we used", "i've used", "i have used", "i took out", "we took out",
-    "i took", "take out",
+    "i took", "take out", "we've used", "we have used", "i've taken out",
+    "i have taken out", "we've taken out", "we have taken out",
 )  # fmt: skip
 REMOVE_ALL_OPENERS = (
     "i finished", "we finished", "i've finished", "i have finished", "i used up",
     "we used up", "remove", "please remove", "i removed", "i gave away", "we gave away",
     "i threw away", "we threw away", "i threw out", "we're out of", "we are out of",
     "i'm out of", "i am out of", "we ran out of", "i ran out of", "we've run out of",
-    "we have run out of", "out of",
+    "we have run out of", "out of", "we've finished", "we have finished", "i've used up",
+    "i have used up", "we've used up", "we have used up", "i've removed", "i have removed",
+    "i've thrown away", "i have thrown away", "we've thrown away", "we have thrown away",
+    "i've given away", "i have given away", "we've given away", "we have given away",
 )  # fmt: skip
 REMOVE_ALL_SUFFIXES = (
     "is finished", "are finished", "is over", "are over", "is used up", "are used up",
@@ -65,6 +72,10 @@ FIND_OPENERS = (
 _FIND_TRAILERS = (
     "is left", "are left", "left", "do we have", "do i have", "have we got",
     "is there", "are there", "remaining",
+)  # fmt: skip
+# "where the ghee is": the item sits between the two halves. Longest end first.
+FIND_WRAPS = (
+    ("where", "is kept"), ("where", "are kept"), ("where", "is"), ("where", "are"),
 )  # fmt: skip
 
 _STOP = {"stop", "cancel", "exit", "quit", "goodbye", "good bye", "bye", "never mind",
@@ -136,5 +147,11 @@ def classify(text: str) -> tuple[str, str]:
             if kind == FIND:
                 return kind, _strip_trailers(rest)
             return kind, rest
+
+    for start, end in FIND_WRAPS:
+        if said.startswith(start + " ") and said.endswith(" " + end):
+            middle = said[len(start) : -len(end)].strip()
+            if middle:
+                return FIND, middle
 
     return NONE, ""

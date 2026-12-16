@@ -33,6 +33,17 @@ _EVERYTHING = {
 }
 # Words that can sit between a number and its unit, or after it.
 _FILLER = {"a", "an", "of", "the", "please", "only", "just", "about", "around", "it", "them"}
+# Words an answer can start with before its amount: "I used two hundred
+# grams", "about 200 grams", "I think two", "it's two". Never "a" or "half",
+# which are amounts themselves.
+_LEAD = {
+    "i", "we", "i've", "we've", "i'd", "have", "had", "used", "use", "took", "take",
+    "out", "think", "guess", "say", "it's", "its", "it", "them", "is", "was", "that's",
+    "thats", "about", "around", "roughly", "approximately", "maybe", "probably", "just",
+    "only", "like", "um", "uh", "er", "so", "well", "nearly", "almost", "oh", "hmm",
+}  # fmt: skip
+# With no number, any of these means the whole item: "I finished it".
+_GONE = {"finished", "everything", "all", "whole", "lot"}
 
 
 @dataclass
@@ -45,6 +56,13 @@ class Amount:
 
 def _tokens(text: str) -> list[str]:
     return re.sub(r"[^\w.' ]+", " ", text.lower().replace("-", " ")).split()
+
+
+def _past_filler(tokens: list[str]) -> list[str]:
+    i = 0
+    while i < len(tokens) and tokens[i] in _LEAD:
+        i += 1
+    return tokens[i:]
 
 
 def _is_number_word(token: str) -> bool:
@@ -99,19 +117,20 @@ def _leading_number(tokens: list[str]) -> tuple[float | None, int]:
 
 def parse_number(text: str) -> float | None:
     """The number a reply starts with: "twelve", "3", "a", "two packets"."""
-    value, _ = _leading_number(_tokens(text))
+    value, _ = _leading_number(_past_filler(_tokens(text)))
     return value
 
 
 def parse_amount(text: str) -> Amount | None:
     """An amount with its unit: "half a kilo" is 0.5 kg; "two" is 2 of nothing."""
-    said = " ".join(_tokens(text))
-    if said in _EVERYTHING:
+    tokens = _past_filler(_tokens(text))
+    if " ".join(tokens) in _EVERYTHING:
         return Amount(0, "", everything=True)
 
-    tokens = _tokens(text)
     value, used = _leading_number(tokens)
     if value is None:
+        if _GONE & set(tokens):
+            return Amount(0, "", everything=True)
         return None
 
     unit = ""

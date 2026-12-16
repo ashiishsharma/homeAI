@@ -151,3 +151,22 @@ def test_every_opener_is_a_carrier():
     )
     assert set(openers.LIST_OPENERS) <= carriers(LIST_INTENT)
     assert set(openers.FIND_OPENERS) <= carriers(FIND_INTENT)
+
+
+def test_every_example_phrase_is_a_sample():
+    """The manifest's example phrases are what the store shows people, so
+    each must reach the skill as an intent, not as a fallback."""
+    manifest = json.loads((MODEL_PATH.parent / "skill-manifest.example.json").read_text())
+    locales = manifest["manifest"]["publishingInformation"]["locales"]
+    patterns = [
+        re.compile("^" + SLOT.sub(".+", re.escape(sample).replace(r"\{", "{").replace(r"\}", "}")) + "$")
+        for intent in INTENTS
+        for sample in intent.get("samples", [])
+    ]
+    for locale in locales.values():
+        for phrase in locale["examplePhrases"]:
+            words = phrase.lower().removeprefix("alexa, ")
+            if not words.startswith("ask home box "):
+                continue
+            said = words.removeprefix("ask home box ")
+            assert any(p.match(said) for p in patterns), phrase

@@ -103,17 +103,55 @@ def match_places(spoken: str, places: list[Place]) -> list[Place]:
 
 
 def place_phrase(place: Place, places: list[Place]) -> str:
-    """ "the refrigerator"; "the bedroom almirah" when the name is shared."""
-    name = place.name.lower()
-    shared = any(
-        other.id != place.id and normalise(other.name) == normalise(place.name)
-        for other in places
-    )
-    if shared and place.parent_id:
-        parent = next((p for p in places if p.id == place.parent_id), None)
-        if parent is not None:
-            return f"the {parent.name.lower()} {name}"
-    return f"the {name}"
+    """ "the refrigerator"; "the bedroom almirah" when the name is shared.
+
+    Parents are added until no other place reads the same: two "Top shelf"
+    places in two "Almirah" places are "the bedroom almirah top shelf" and
+    "the guest room almirah top shelf".
+    """
+    by_id = {p.id: p for p in places}
+    key = normalise(place.name)
+    words = [place.name.lower()]
+    # Each other place with the same name, walked up in step with this one.
+    rivals = [p for p in places if p.id != place.id and normalise(p.name) == key]
+    current = place
+    while rivals:
+        parent = by_id.get(current.parent_id) if current.parent_id else None
+        if parent is None:
+            break
+        words.insert(0, parent.name.lower())
+        parent_key = normalise(parent.name)
+        rivals = [
+            by_id[r.parent_id]
+            for r in rivals
+            if r.parent_id in by_id and normalise(by_id[r.parent_id].name) == parent_key
+        ]
+        current = parent
+    return "the " + " ".join(words)
+
+
+# Words a place answer can be wrapped in: "I put it in the loft".
+_PLACE_PREPOSITIONS = {"in", "on", "inside", "into", "onto", "at", "under", "underneath",
+                       "behind", "beside", "near"}  # fmt: skip
+_PLACE_LEADS = {"i", "we", "i've", "we've", "i'm", "we're", "i'll", "it", "it's", "they",
+                "they're", "put", "kept", "keep", "store", "stored", "placed", "place"}  # fmt: skip
+
+
+def place_words(spoken: str) -> str:
+    """The place in a place answer: "I put it in the loft" -> "the loft".
+
+    Only an answer that opens with a preposition or with "I", "we", "it" or
+    a verb is cut, so a place whose own name holds a preposition ("the
+    cupboard under the stairs") is left whole.
+    """
+    words = spoken.strip().split()
+    plain = [w.lower().strip(".,!?") for w in words]
+    if not plain or (plain[0] not in _PLACE_PREPOSITIONS and plain[0] not in _PLACE_LEADS):
+        return spoken.strip()
+    for index, word in enumerate(plain):
+        if word in _PLACE_PREPOSITIONS and index + 1 < len(words):
+            return " ".join(words[index + 1 :])
+    return spoken.strip()
 
 
 def descendants(place_id: str, places: list[Place]) -> set[str]:

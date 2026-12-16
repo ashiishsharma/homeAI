@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+import homebox_alexa.skill as skill_module
 from envelopes import Session, item, parsed, worker_replies
 from homebox_alexa.jobs import QUEUE_KEY
 from homebox_alexa.skill import (
@@ -635,3 +636,110 @@ def test_session_attributes_stay_small(session, store):
     )
     assert session.attributes["question"]["type"] == "where"
     assert len(json.dumps(session.attributes)) < 4000
+
+
+# --- the review's findings --------------------------------------------------------
+
+
+def test_have_kept_is_an_add(session, store):
+    _, seen = with_worker(
+        store,
+        parsed(item("milk", 2, "packet", place="fridge")),
+        lambda: session.answer("I have kept two packets of milk in the fridge"),
+    )
+    assert [job.kind for job in seen] == ["add"]
+
+
+def test_homebox_failing_mid_sentence_saves_nothing(session, store, hb):
+    thread, _ = worker_replies(
+        store,
+        parsed(item("milk", 1, place="fridge"), item("butter", 1, place="fridge")),
+        before_publish=lambda: setattr(hb, "write_budget", 1),
+    )
+    turn = session.answer("I bought milk and butter in the fridge")
+    thread.join(3)
+
+    assert turn.speech.startswith(UNREACHABLE)
+    assert NOT_SAVED in turn.speech
+    assert hb.item_named("milk").quantity == 2
+    assert hb.item_named("butter") is None
+
+
+def test_homebox_failing_mid_answer_keeps_the_question_and_saves_once(session, store, hb):
+    with_worker(
+        store,
+        parsed(item("milk", 1), item("butter", 1)),
+        lambda: session.answer("I bought milk and butter"),
+    )
+    question = session.attributes["question"]
+
+    hb.write_budget = 1
+    turn = session.answer("the fridge")
+    assert turn.speech.startswith(UNREACHABLE)
+    assert session.attributes["question"] == question
+    assert hb.item_named("milk").quantity == 2
+
+    assert "Saved" in session.answer("the fridge").speech
+    assert hb.item_named("milk").quantity == 3
+    assert len(hb.items_named("butter")) == 1
+
+
+def test_partly_saved_is_reported_and_undoable(session, store, hb):
+    def homebox_goes_away():
+        hb.write_budget, hb.write_failures = 1, 99
+
+    thread, _ = worker_replies(
+        store,
+        parsed(item("bread", 1, place="kitchen rack"), item("butter", 1, place="fridge")),
+        before_publish=homebox_goes_away,
+    )
+    turn = session.answer("I bought bread for the rack and butter for the fridge")
+    thread.join(3)
+
+    assert turn.speech.startswith(skill_module.PARTLY_SAVED)
+    assert turn.listens
+    bread = hb.item_named("bread")
+    assert session.attributes["undo"] == [{"op": "item", "id": bread.id, "name": "bread"}]
+
+    hb.write_budget = None
+    session.intent("UndoIntent")
+    assert hb.item_named("bread") is None
+
+
+def test_partly_saved_while_answering_drops_the_question_and_is_undoable(session, store, hb):
+    with_worker(
+        store,
+        parsed(item("bread", 1), item("butter", 1)),
+        lambda: session.answer("I bought bread and butter"),
+    )
+    hb.write_budget, hb.write_failures = 1, 99
+    turn = session.answer("the kitchen rack")
+
+    assert turn.speech.startswith(skill_module.PARTLY_SAVED)
+    assert session.attributes["question"] is None
+    bread = hb.item_named("bread")
+    assert session.attributes["undo"] == [{"op": "item", "id": bread.id, "name": "bread"}]
+
+    hb.write_budget = None
+    session.intent("UndoIntent")
+    assert hb.item_named("bread") is None
+
+
+def test_yes_retried_after_a_failure_creates_the_place_once(session, store, hb):
+    with_worker(
+        store,
+        parsed(item("suitcase", 1, place="loft")),
+        lambda: session.answer("I put the suitcase in the loft"),
+    )
+    hb.write_budget = 1  # the place is created, the suitcase is not
+    assert session.answer("yes").speech.startswith(UNREACHABLE)
+
+    assert "in the loft" in session.answer("yes").speech
+    assert [p.name for p in hb.place_list].count("Loft") == 1
+
+
+def test_how_much_answer_with_an_opener(session, store, hb):
+    with_worker(store, parsed(item("rice", None)), lambda: session.answer("I used some rice"))
+    turn = session.answer("I used two hundred grams")
+    assert hb.item_named("rice").quantity == pytest.approx(0.8)
+    assert turn.speech.endswith(NEXT_REMOVE)

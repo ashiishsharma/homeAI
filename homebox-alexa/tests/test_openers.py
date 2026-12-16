@@ -66,3 +66,25 @@ def test_classify_table(text, kind, payload):
 def test_whole_words_only():
     """ "address book" must not be read as "add ..."."""
     assert classify("address book")[0] == NONE
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "payload"),
+    [
+        # "I have / I've / we have" forms, and "placed" and "added".
+        ("I have kept two packets of milk in the fridge", ADD, None),
+        ("I've put the drill in the attic", ADD, None),
+        ("we have bought rice", ADD, None),
+        ("I placed the suitcase in the loft", ADD, None),
+        ("I've added eggs", ADD, None),
+        ("I've taken out the drill", REMOVE, None),
+        ("I have thrown away the bread", REMOVE_ALL, None),
+        ("I've given away the drill", REMOVE_ALL, None),
+        # The spec's one-shot: "ask home box where the ghee is".
+        ("where the ghee is", FIND, "the ghee"),
+        ("where the keys are", FIND, "the keys"),
+        ("where the drill is kept", FIND, "the drill"),
+    ],
+)
+def test_more_ways_to_say_it(text, kind, payload):
+    assert classify(text) == (kind, text if payload is None else payload)

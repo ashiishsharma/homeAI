@@ -1,14 +1,18 @@
 """Adding: duplicates, units, places, questions, read-back and the undo record."""
 
+import pytest
+
 from homebox_alexa.engine import (
     CLASH,
     NEW_PLACE,
     WHERE,
     WHICH_PLACE,
     Engine,
+    PartlySaved,
     Pending,
     Question,
 )
+from homebox_alexa.homebox import HomeboxUnavailable
 
 
 def item(name, quantity=None, unit="", place="", category="Groceries", all_=False) -> Pending:
@@ -230,3 +234,75 @@ def test_questions_survive_session_attributes(hb):
     again = roundtrip(asked.question)
 
     assert again == asked.question
+
+
+# --- Homebox failing partway through a write ------------------------------------
+
+
+def test_failed_commit_takes_back_what_it_wrote(hb):
+    """Milk is topped up (write 1), then saving butter fails (write 2): the
+    milk goes back, so the sentence saved nothing and can simply be retried."""
+    hb.write_budget = 1
+    with pytest.raises(HomeboxUnavailable) as caught:
+        Engine(hb).add([item("milk", 1, place="fridge"), item("butter", 1, place="fridge")], None)
+
+    assert not isinstance(caught.value, PartlySaved)
+    assert hb.item_named("milk").quantity == 2
+    assert hb.item_named("butter") is None
+
+
+def test_failed_take_back_reports_what_is_still_written(hb):
+    hb.write_budget, hb.write_failures = 1, 99
+    with pytest.raises(PartlySaved) as caught:
+        Engine(hb).add([item("bread", 1, place="kitchen rack"), item("butter", 1, place="fridge")], None)
+
+    bread = hb.item_named("bread", "rack")
+    assert bread is not None
+    assert caught.value.undo == [{"op": "item", "id": bread.id, "name": "bread"}]
+
+
+def test_yes_to_a_new_place_takes_the_place_back_if_the_rest_fails(hb):
+    engine = Engine(hb)
+    asked = engine.add([item("suitcase", 1, place="loft")], None).question
+
+    hb.write_budget = 1  # the place is created, the item is not
+    with pytest.raises(HomeboxUnavailable):
+        engine.answer(roundtrip(asked), "yes", None)
+    assert hb.place_named("loft") is None
+
+    out = engine.answer(roundtrip(asked), "yes", None)
+    assert [p.name for p in hb.place_list].count("Loft") == 1
+    assert "in the loft" in out.speech
+
+
+def test_yes_to_a_new_place_that_cannot_be_taken_back_is_in_the_undo(hb):
+    engine = Engine(hb)
+    asked = engine.add([item("suitcase", 1, place="loft")], None).question
+
+    hb.write_budget, hb.write_failures = 1, 99
+    with pytest.raises(PartlySaved) as caught:
+        engine.answer(roundtrip(asked), "yes", None)
+    loft = hb.place_named("loft")
+    assert caught.value.undo == [{"op": "place", "id": loft.id, "name": "loft"}]
+
+
+# --- answers wrapped in filler words, and repeats -------------------------------
+
+
+@pytest.mark.parametrize("answer", ["I put it in the loft", "in the loft"])
+def test_unknown_place_named_with_filler_is_asked_and_created_by_its_name(hb, answer):
+    engine = Engine(hb)
+    out = engine.add([item("suitcase", 1)], None)
+    out = engine.answer(roundtrip(out.question), answer, None)
+    assert out.speech == "I don't have a place called the loft. Should I add it?"
+
+    engine.answer(roundtrip(out.question), "yes", None)
+    assert [p.name for p in hb.place_list][-1] == "Loft"
+
+
+def test_same_new_item_twice_in_one_sentence_is_saved_once(hb):
+    out = Engine(hb).add([item("bread", 1, place="kitchen rack"), item("bread", 2, place="kitchen rack")], None)
+
+    assert len(hb.items_named("bread")) == 1
+    assert hb.item_named("bread").quantity == 3
+    assert out.speech == "Saved 3 bread, in the kitchen rack."

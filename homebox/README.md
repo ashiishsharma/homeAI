@@ -113,16 +113,25 @@ docker rm -f homebox-restore-test
 docker volume rm homebox-restore-test
 ```
 
-**A real restore** replaces the live volume's contents:
+**A real restore** deletes the live volume's contents and unpacks an archive in their place. Run `backup.sh` first, so the state you're replacing can be got back. That makes today's archive the newest, so name the one to restore in full rather than taking the latest:
 
 ```bash
-docker compose stop homebox
+cd ~/Workspace/homeAI/homebox
+./backup.sh
+ARCHIVE=/media/<user>/<usb-disk>/homebox-backups/homebox-<date>.tgz
 VOLUME=$(docker volume ls -q --filter label=com.docker.compose.project=homebox \
   --filter label=com.docker.compose.volume=homebox-data)
-docker run --rm -v "$VOLUME":/data -v "$(dirname "$ARCHIVE")":/backup:ro \
-  alpine:3 sh -c "find /data -mindepth 1 -delete && tar xzf /backup/$(basename "$ARCHIVE") -C /data"
+
+# One chained command: nothing is deleted unless the archive exists and
+# reads cleanly and the volume was found.
+test -f "$ARCHIVE" && test -n "$VOLUME" && tar tzf "$ARCHIVE" > /dev/null \
+  && docker compose stop homebox \
+  && docker run --rm -v "$VOLUME":/data -v "$(dirname "$ARCHIVE")":/backup:ro alpine:3 \
+       sh -c "find /data -mindepth 1 -delete && tar xzf '/backup/$(basename "$ARCHIVE")' -C /data"
 docker compose start homebox
 ```
+
+If the chained command prints nothing and Homebox still shows the old data, one of the checks failed: run `echo "$ARCHIVE $VOLUME"` and `tar tzf "$ARCHIVE" | head` to see which.
 
 ## Upgrading
 

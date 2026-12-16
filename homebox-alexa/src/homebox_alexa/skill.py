@@ -38,7 +38,7 @@ from ask_sdk_model.dialog import ElicitSlotDirective
 
 from . import openers, progressive
 from .config import Settings
-from .engine import NEW_PLACE, Engine, Outcome, Pending, Question
+from .engine import NEW_PLACE, Engine, Outcome, PartlySaved, Pending, Question
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .jobs import JobStore
 
@@ -58,6 +58,12 @@ NEXT_ADD = "What else did you buy?"
 NEXT_REMOVE = "What else did you use up?"
 ANYTHING_ELSE = "Anything else?"
 NOT_SAVED = "Your last one wasn't saved."
+# Homebox went away partway through saving a sentence, and taking back what
+# was written failed too. The undo record holds what is still written.
+PARTLY_SAVED = (
+    "I can't reach the inventory right now, and only part of that was saved. "
+    "Once it's back, say undo that, then say it again."
+)
 NO_ITEMS = f"Sorry, I didn't catch any items in that. {REPROMPT}"
 CAUGHT_NOTHING = "Sorry, I didn't catch that."
 UNCLEAR = f"{CAUGHT_NOTHING} {REPROMPT}"
@@ -353,6 +359,10 @@ class _Turn:
                     for p in items:
                         p.all = True
                 outcome = self.engine.remove(items)
+        except PartlySaved as exc:
+            log.warning("Homebox failed mid-write applying job %s", job_id, exc_info=True)
+            self.attrs[UNDO] = exc.undo
+            return self.listen(PARTLY_SAVED)
         except HomeboxUnavailable:
             # The result is off the queue now, so the sentence is gone: say so.
             log.warning("Homebox unreachable applying job %s", job_id, exc_info=True)
@@ -492,6 +502,17 @@ class TurnHandler(AbstractRequestHandler):
         name = handler_input.request_envelope.request.intent.name
         try:
             return _Turn(handler_input, self._s, self._store, self._engine).dispatch(name)
+        except PartlySaved as exc:
+            # Answering a question wrote part of the sentence and couldn't
+            # take it back. The question can't be answered again without
+            # saving that part twice, so it goes, and "undo that" can take
+            # back what is written.
+            log.warning("Homebox failed mid-write during %s", name, exc_info=True)
+            attributes.clear()
+            attributes.update(before)
+            attributes[QUESTION] = None
+            attributes[UNDO] = list(before.get(UNDO) or []) + exc.undo
+            return _listen(handler_input, PARTLY_SAVED, REPROMPT)
         except HomeboxUnavailable:
             # Leave the conversation exactly where it was, question included,
             # so the same answer works once Homebox is back.

@@ -41,3 +41,26 @@ def test_parse_amount_table(text, expected):
 )
 def test_parse_number(text, expected):
     assert parse_number(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Answers wrapped in an opener or filler words.
+        ("I used two hundred grams", Amount(200, "g")),
+        ("about 200 grams", Amount(200, "g")),
+        ("around half a kilo", Amount(0.5, "kg")),
+        ("I think two", Amount(2, "")),
+        ("it's two", Amount(2, "")),
+        ("I used all of it", Amount(0, "", everything=True)),
+        ("I used it all", Amount(0, "", everything=True)),
+        ("I finished it", Amount(0, "", everything=True)),
+    ],
+)
+def test_parse_amount_past_filler(text, expected):
+    assert parse_amount(text) == expected
+
+
+def test_parse_number_past_filler():
+    assert parse_number("I think two") == 2
+    assert parse_number("it's 3 packets") == 3

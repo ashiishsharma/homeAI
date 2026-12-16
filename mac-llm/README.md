@@ -66,14 +66,22 @@ curl -s http://<m1-lan-address>:11434/api/tags
 
 ## 2. Power, Network and Restarts
 
-The M1 has to keep serving with the lid closed, on power, unattended:
+The M1 has to keep serving on power, unattended:
 
 ```bash
-sudo pmset -c sleep 0          # never sleep on power
+sudo pmset -c sleep 0          # never idle-sleep on power
 sudo pmset -c disksleep 0
 sudo pmset -a autorestart 1    # start up again after a power cut
 pmset -g                       # check
 ```
+
+**None of those stops a MacBook sleeping when its lid is closed.** Pick one:
+
+- **Leave the lid open.** The simplest, and it keeps the vents clear. Turn the display brightness down, or let the display sleep (`sudo pmset -c displaysleep 1`), which doesn't stop serving.
+- **Clamshell mode.** macOS stays awake with the lid closed only while it's on power *and* has an external display connected. Apple's instructions also list a keyboard or mouse. A headless dummy HDMI plug is the usual stand-in for a display.
+- **`sudo pmset -a disablesleep 1`.** Undocumented, but it stops all sleep, lid included. It also stops the Mac sleeping in a bag, so undo it (`sudo pmset -a disablesleep 0`) if the M1 ever leaves the house.
+
+Whichever you choose, **close the lid and check from another machine**: `curl http://<m1-lan-address>:11434/api/tags` a minute later.
 
 - **Ollama as a login item.** The app adds itself by default. Check *System Settings → General → Login Items*. The same goes for Docker Desktop, if FreeLLMAPI runs in it.
 - **Automatic login** (*System Settings → Users & Groups → Automatically log in as*). **With FileVault on, this isn't available, and nothing runs after a reboot or power cut until someone logs in at the M1.** Either accept that, and log in after every outage, or turn FileVault off on this machine. Its disk then isn't encrypted at rest.

@@ -48,12 +48,14 @@ class HomeboxClient:
 
     # --- plumbing ----------------------------------------------------------
 
-    def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
+    def _request(
+        self, method: str, path: str, ok: tuple[int, ...] = (), **kwargs
+    ) -> httpx.Response:
         try:
             resp = self._client.request(method, f"/api/v1{path}", headers=self._auth, **kwargs)
         except httpx.HTTPError as exc:
             raise HomeboxUnavailable(f"{type(exc).__name__}: {exc}") from exc
-        if resp.status_code >= 400:
+        if resp.status_code >= 400 and resp.status_code not in ok:
             hint = ": check HOMEBOX_API_KEY" if resp.status_code == 401 else ""
             raise HomeboxUnavailable(f"HTTP {resp.status_code} on {method} {path}{hint}")
         return resp
@@ -197,4 +199,6 @@ class HomeboxClient:
         self._request("PATCH", f"/entities/{item_id}", json={"id": item_id, "quantity": quantity})
 
     def delete(self, entity_id: str) -> None:
-        self._request("DELETE", f"/entities/{entity_id}")
+        # Undo and rollback are retried after a failure, and the first try
+        # may have got through: something already gone is deleted.
+        self._request("DELETE", f"/entities/{entity_id}", ok=(404,))

@@ -37,7 +37,28 @@
             "we got {text}",
             "i've got {text}",
             "put away {text}",
-            "i put away {text}"
+            "i put away {text}",
+            "we have bought {text}",
+            "we've bought {text}",
+            "i have kept {text}",
+            "we have kept {text}",
+            "we've kept {text}",
+            "i have put {text}",
+            "i've put {text}",
+            "we have put {text}",
+            "we've put {text}",
+            "i have stored {text}",
+            "i've stored {text}",
+            "we stored {text}",
+            "we've stored {text}",
+            "i placed {text}",
+            "we placed {text}",
+            "i've placed {text}",
+            "i have placed {text}",
+            "i added {text}",
+            "we added {text}",
+            "i've added {text}",
+            "i have added {text}"
           ]
         },
         {
@@ -56,7 +77,13 @@
             "i took out {text}",
             "we took out {text}",
             "i took {text}",
-            "take out {text}"
+            "take out {text}",
+            "we've used {text}",
+            "we have used {text}",
+            "i've taken out {text}",
+            "i have taken out {text}",
+            "we've taken out {text}",
+            "we have taken out {text}"
           ]
         },
         {
@@ -91,6 +118,22 @@
             "we've run out of {text}",
             "we have run out of {text}",
             "out of {text}",
+            "we've finished {text}",
+            "we have finished {text}",
+            "i've used up {text}",
+            "i have used up {text}",
+            "we've used up {text}",
+            "we have used up {text}",
+            "i've removed {text}",
+            "i have removed {text}",
+            "i've thrown away {text}",
+            "i have thrown away {text}",
+            "we've thrown away {text}",
+            "we have thrown away {text}",
+            "i've given away {text}",
+            "i have given away {text}",
+            "we've given away {text}",
+            "we have given away {text}",
             "{text} is finished",
             "{text} are finished",
             "{text} is over",
@@ -171,7 +214,11 @@
             "how much {item} is there",
             "how many {item} are there",
             "is there any {item} left",
-            "are there any {item} left"
+            "are there any {item} left",
+            "where {item} is kept",
+            "where {item} are kept",
+            "where {item} is",
+            "where {item} are"
           ]
         },
         {

@@ -18,13 +18,14 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, fields
 
 from .amounts import parse_amount, parse_number
-from .homebox import HomeboxClient
+from .homebox import HomeboxClient, HomeboxUnavailable
 from .matching import (
     descendants,
     find_items,
     match_places,
     normalise,
     place_phrase,
+    place_words,
     same_name,
     split_words,
 )
@@ -49,6 +50,16 @@ _SAME_PLACE = {"same place", "same", "same as before", "the same place", "same o
                "same place as before", "in the same place", "the same"}  # fmt: skip
 _ORDINALS = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2}
 _LEADING_ARTICLES = {"the", "a", "an", "my", "our"}
+
+
+class PartlySaved(HomeboxUnavailable):
+    """Homebox failed partway through a write, and taking back what had
+    already been written failed too. ``undo`` holds what is still written,
+    as undo ops, so "undo that" can finish the job once Homebox is back."""
+
+    def __init__(self, undo: list[dict]) -> None:
+        super().__init__(f"Homebox failed mid-write; {len(undo)} write(s) left in place")
+        self.undo = undo
 
 
 @dataclass
@@ -215,7 +226,10 @@ class Engine:
             if question:
                 return _ask(question)
 
-        # 3. Duplicates and their units.
+        # 3. The same thing said twice for one place is one item.
+        items[:] = self._merged(items)
+
+        # 4. Duplicates and their units.
         stock = {item.id: item for item in self.hb.items()}
         units: dict[str, str] = {}
         for index, p in enumerate(items):
@@ -235,6 +249,27 @@ class Engine:
                 return _ask(self._clash(items, index, p, stored))
 
         return self._commit_add(items, stock, units, places)
+
+    @staticmethod
+    def _merged(items: list[Pending]) -> list[Pending]:
+        """ "a loaf of bread and two more bread for the rack" is 3 bread."""
+        merged: list[Pending] = []
+        for p in items:
+            twin = next(
+                (
+                    m
+                    for m in merged
+                    if m.place_id == p.place_id
+                    and same_name(m.name, p.name)
+                    and canonical(m.unit) == canonical(p.unit)
+                ),
+                None,
+            )
+            if twin is None:
+                merged.append(p)
+            else:
+                twin.quantity = (twin.quantity or 1) + (p.quantity or 1)
+        return merged
 
     def _resolve_place(
         self, items: list[Pending], spoken_place: str, places: list[Place], kind: str
@@ -259,7 +294,8 @@ class Engine:
             NEW_PLACE,
             kind,
             items,
-            f"I don't have a place called the {display(spoken_place)}. Should I add it?",
+            f"I don't have a place called the {display(place_words(spoken_place))}. "
+            "Should I add it?",
             subject=spoken_place,
         )
 
@@ -307,6 +343,35 @@ class Engine:
         # where that place's new items are read back together.
         lines: list[tuple[str, str | None]] = []
 
+        try:
+            self._write_adds(items, stock, units, undo, new_by_place, lines)
+        except HomeboxUnavailable:
+            self._rollback(undo)
+            raise
+
+        speech = []
+        for place_id, line in lines:
+            where = place_phrase(by_id[place_id], places) if place_id in by_id else "there"
+            if line is None:
+                line = f"Saved {join(new_by_place[place_id])}"
+            speech.append(f"{line}, in {where}.")
+
+        return Outcome(
+            speech=clean(" ".join(speech)),
+            undo=undo,
+            saved=len(items),
+            last_place_id=items[-1].place_id if items else None,
+        )
+
+    def _write_adds(
+        self,
+        items: list[Pending],
+        stock: dict[str, Item],
+        units: dict[str, str],
+        undo: list[dict],
+        new_by_place: dict[str, list[str]],
+        lines: list[tuple[str, str | None]],
+    ) -> None:
         for p in items:
             name = display(p.name).lower()
             if p.target_id:
@@ -337,19 +402,27 @@ class Engine:
                     lines.append((p.place_id, None))
                 new_by_place[p.place_id].append(quantity_phrase(name, quantity, unit))
 
-        speech = []
-        for place_id, line in lines:
-            where = place_phrase(by_id[place_id], places) if place_id in by_id else "there"
-            if line is None:
-                line = f"Saved {join(new_by_place[place_id])}"
-            speech.append(f"{line}, in {where}.")
+    def _reverse(self, op: dict) -> None:
+        if op["op"] == "qty":
+            self.hb.set_quantity(op["id"], op["before"])
+        else:
+            self.hb.delete(op["id"])
 
-        return Outcome(
-            speech=clean(" ".join(speech)),
-            undo=undo,
-            saved=len(items),
-            last_place_id=items[-1].place_id if items else None,
-        )
+    def _rollback(self, written: list[dict]) -> None:
+        """Take back what a failed commit wrote, newest first.
+
+        Homebox failing mid-sentence is most likely Homebox going away, so
+        the take-back can fail too. Whatever is still written is raised as
+        ``PartlySaved``, for the undo record.
+        """
+        left: list[dict] = []
+        for op in reversed(written):
+            try:
+                self._reverse(op)
+            except HomeboxUnavailable:
+                left.insert(0, op)
+        if left:
+            raise PartlySaved(left)
 
     @staticmethod
     def _now_line(item: Item, unit: str) -> str:
@@ -393,13 +466,23 @@ class Engine:
 
         if q.type == NEW_PLACE:
             if is_yes(text):
-                name = sentence(display(q.subject))
+                name = sentence(display(place_words(q.subject)))
                 place_id = self.hb.create_place(name, None)
+                place_op = {"op": "place", "id": place_id, "name": name.lower()}
                 for p in items:
                     if not p.place_id and p.place == q.subject:
                         p.place_id = place_id
-                out = self._continue(q, last_place_id)
-                out.undo = [{"op": "place", "id": place_id, "name": name.lower()}] + out.undo
+                try:
+                    out = self._continue(q, last_place_id)
+                except PartlySaved as exc:
+                    exc.undo.insert(0, place_op)
+                    raise
+                except HomeboxUnavailable:
+                    # Nothing else was written; take the place back too, so
+                    # saying yes again doesn't make a second one.
+                    self._rollback([place_op])
+                    raise
+                out.undo = [place_op] + out.undo
                 return out
             if is_no(text):
                 stranded = [p for p in items if not p.place_id and p.place == q.subject]
@@ -419,11 +502,9 @@ class Engine:
         if q.type == WHICH_ITEM:
             stock = {i.id: i for i in self.hb.items()}
             places = self.hb.places()
-            offered = [
-                (item_id, self._where(stock[item_id], places))
-                for item_id in q.options
-                if item_id in stock
-            ]
+            offered = self._item_choices(
+                [stock[item_id] for item_id in q.options if item_id in stock], places
+            )
             chosen = choose(text, offered)
             if chosen is None:
                 return _ask(q)
@@ -490,14 +571,12 @@ class Engine:
                     p.target_id = ""
                     continue
                 if len(matches) > 1:
-                    wheres = [self._where(m, places) for m in matches]
-                    name = display(p.name).lower()
                     return _ask(
                         Question(
                             WHICH_ITEM,
                             "remove",
                             items,
-                            f"The {name} in {' or '.join(wheres)}?",
+                            self._which_item_prompt(p.name, matches, places),
                             options=[m.id for m in matches],
                             subject=str(index),
                         )
@@ -540,6 +619,22 @@ class Engine:
     ) -> Outcome:
         undo: list[dict] = []
         lines: list[str] = []
+        try:
+            saved = self._write_removals(items, stock, units, places, undo, lines)
+        except HomeboxUnavailable:
+            self._rollback(undo)
+            raise
+        return Outcome(speech=clean(" ".join(lines)), undo=undo, saved=saved)
+
+    def _write_removals(
+        self,
+        items: list[Pending],
+        stock: dict[str, Item],
+        units: dict[str, str],
+        places: list[Place],
+        undo: list[dict],
+        lines: list[str],
+    ) -> int:
         saved = 0
         for p in items:
             if not p.target_id:
@@ -566,12 +661,30 @@ class Engine:
                 lines.append(f"You only had {had}, so there's none left. It was in {where}.")
             else:
                 lines.append(f"There's no {name} left. It was in {where}.")
-        return Outcome(speech=clean(" ".join(lines)), undo=undo, saved=saved)
+        return saved
 
     @staticmethod
     def _where(item: Item, places: list[Place]) -> str:
         place = next((p for p in places if p.id == item.parent_id), None)
         return place_phrase(place, places) if place else "an unknown place"
+
+    @classmethod
+    def _item_choices(cls, matches: list[Item], places: list[Place]) -> list[tuple[str, str]]:
+        """What tells the items in a which-one question apart: the place
+        when the names agree, the name and place when they don't."""
+        if len({normalise(m.name) for m in matches}) == 1:
+            return [(m.id, cls._where(m, places)) for m in matches]
+        return [(m.id, f"the {m.name.lower()} in {cls._where(m, places)}") for m in matches]
+
+    @classmethod
+    def _which_item_prompt(cls, said: str, matches: list[Item], places: list[Place]) -> str:
+        """ "The milk in the refrigerator or the pantry?", or, when the
+        names differ, "The coconut oil in the kitchen rack or the mustard
+        oil in the kitchen rack?"."""
+        choices = " or ".join(phrase for _, phrase in cls._item_choices(matches, places))
+        if len({normalise(m.name) for m in matches}) == 1:
+            return f"The {display(said).lower()} in {choices}?"
+        return sentence(choices) + "?"
 
     # --- finding and listing -------------------------------------------------
 

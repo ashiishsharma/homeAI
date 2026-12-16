@@ -220,3 +220,15 @@ def test_http_error_raises(settings, status):
 
     with pytest.raises(HomeboxUnavailable):
         HomeboxClient(settings).places()
+
+
+@respx.mock
+def test_deleting_something_already_gone_is_not_an_error(settings):
+    """Undo and rollback can be retried after a failure; a 404 means done."""
+    respx.delete(f"{API}/entities/gone").mock(return_value=httpx.Response(404))
+    respx.delete(f"{API}/entities/broken").mock(return_value=httpx.Response(500))
+    client = HomeboxClient(settings)
+
+    client.delete("gone")
+    with pytest.raises(HomeboxUnavailable):
+        client.delete("broken")

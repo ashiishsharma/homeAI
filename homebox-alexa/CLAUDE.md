@@ -133,6 +133,8 @@ A new sentence starts a new `undo` record, and each answer to its questions adds
 
 **If Homebox fails during a turn, the session attributes are restored** to what they were, so the same answer works once it's back. The one exception is a parse result that was already collected, which can't be put back on the queue. That turn says *"I can't reach the inventory right now. Your last one wasn't saved."*
 
+**Homebox failing partway through saving a sentence** is handled the same way. The engine takes back what that sentence had already written, newest first (`Engine._rollback`), so nothing was saved and the turn can be retried; a place created by "yes" is taken back too. If the take-back fails as well, which is likely when Homebox has gone away, the engine raises `PartlySaved` with what is still written. The skill makes that the undo record, drops any question, and says *"…only part of that was saved. Once it's back, say undo that, then say it again."* Undo is safe to retry: quantity writes set a value, and deleting something already gone (404) counts as done.
+
 ## Homebox (v0.27.1)
 
 Since v0.26 Homebox has **one "entities" API** for items and places (`/api/v1/entities`, plus `/entities/tree` for the place hierarchy). Labels are now "tags", and an item's place is its `parentId`. `homebox.py` is written against v0.27.1's swagger:

@@ -6,6 +6,7 @@ from homebox_alexa.matching import (
     match_places,
     normalise,
     place_phrase,
+    place_words,
     same_name,
 )
 from homebox_alexa.records import Item, Place
@@ -95,3 +96,29 @@ def test_find_items_falls_back_to_whole_words():
 
     assert [i.id for i in find_items("milk", items)] == ["1"]
     assert find_items("mil", items) == []
+
+
+def test_place_phrase_walks_up_until_unique():
+    places = PLACES + [
+        Place("bed-shelf", "Top shelf", "bed-almirah"),
+        Place("guest-shelf", "Top shelf", "guest-almirah"),
+    ]
+    by_id = {p.id: p for p in places}
+
+    assert place_phrase(by_id["bed-shelf"], places) == "the bedroom almirah top shelf"
+    assert place_phrase(by_id["guest-shelf"], places) == "the guest room almirah top shelf"
+    assert place_phrase(by_id["bed-almirah"], places) == "the bedroom almirah"
+
+
+@pytest.mark.parametrize(
+    ("spoken", "expected"),
+    [
+        ("I put it in the loft", "the loft"),
+        ("in the loft", "the loft"),
+        ("we kept them inside the store room", "the store room"),
+        ("the loft", "the loft"),
+        ("loft", "loft"),
+    ],
+)
+def test_place_words(spoken, expected):
+    assert place_words(spoken) == expected

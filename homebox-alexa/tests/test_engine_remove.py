@@ -1,6 +1,9 @@
 """Using up: the same rules for groceries and for durable things."""
 
+import pytest
+
 from homebox_alexa.engine import CLASH, HOW_MUCH, WHICH_ITEM, Engine, Pending, Question
+from homebox_alexa.homebox import HomeboxUnavailable
 
 
 def item(name, quantity=None, unit="", place="", all_=False) -> Pending:
@@ -161,3 +164,25 @@ def test_remove_records_undo_ops(hb):
     assert out.undo == [
         {"op": "qty", "id": hb.item_named("eggs").id, "name": "eggs", "before": 6.0, "unit": ""}
     ]
+
+
+def test_which_item_names_the_items_when_their_names_differ(hb):
+    hb.add_item("Coconut oil", 1, "rack", "l")
+    hb.add_item("Mustard oil", 1, "rack", "l")
+    engine = Engine(hb)
+
+    out = engine.remove([item("oil", all_=True)])
+    assert out.speech == "The coconut oil in the kitchen rack or the mustard oil in the kitchen rack?"
+
+    engine.answer(roundtrip(out.question), "the mustard one", None)
+    assert hb.item_named("mustard oil").quantity == 0
+    assert hb.item_named("coconut oil").quantity == 1
+
+
+def test_failed_removal_takes_back_what_it_wrote(hb):
+    hb.write_budget = 1
+    with pytest.raises(HomeboxUnavailable):
+        Engine(hb).remove([item("eggs", 2), item("milk", all_=True)])
+
+    assert hb.item_named("eggs").quantity == 6
+    assert hb.item_named("milk").quantity == 2

@@ -17,6 +17,11 @@ class FakeHomebox:
         self.writes: list[tuple] = []
         # When true, every call raises HomeboxUnavailable.
         self.fail = False
+        # Homebox failing partway through: after ``write_budget`` more
+        # writes succeed, the next ``write_failures`` writes raise, then
+        # writes work again. None means writes never fail this way.
+        self.write_budget: int | None = None
+        self.write_failures = 1
         self._next = 0
 
     # --- setup helpers (not recorded as writes) -------------------------
@@ -57,6 +62,18 @@ class FakeHomebox:
         if self.fail:
             raise HomeboxUnavailable("Homebox is down (fake)")
 
+    def _check_write(self) -> None:
+        self._check()
+        if self.write_budget is None:
+            return
+        if self.write_budget > 0:
+            self.write_budget -= 1
+            return
+        if self.write_failures > 0:
+            self.write_failures -= 1
+            raise HomeboxUnavailable("Homebox went away mid-write (fake)")
+        self.write_budget = None
+
     def places(self) -> list[Place]:
         self._check()
         return list(self.place_list)
@@ -70,7 +87,7 @@ class FakeHomebox:
         return self.units.get(item_id, "")
 
     def create_place(self, name: str, parent_id: str | None) -> str:
-        self._check()
+        self._check_write()
         place_id = self._new_id("place")
         self.place_list.append(Place(place_id, name, parent_id))
         self.writes.append(("create_place", name, parent_id))
@@ -79,7 +96,7 @@ class FakeHomebox:
     def create_item(
         self, name: str, quantity: float, parent_id: str, unit: str, category: str
     ) -> str:
-        self._check()
+        self._check_write()
         stored = name[:1].upper() + name[1:]
         item_id = self._new_id("item")
         self.item_map[item_id] = Item(item_id, stored, float(quantity), parent_id)
@@ -90,12 +107,12 @@ class FakeHomebox:
         return item_id
 
     def set_quantity(self, item_id: str, quantity: float) -> None:
-        self._check()
+        self._check_write()
         self.item_map[item_id].quantity = float(quantity)
         self.writes.append(("set_quantity", item_id, quantity))
 
     def delete(self, entity_id: str) -> None:
-        self._check()
+        self._check_write()
         self.item_map.pop(entity_id, None)
         self.place_list = [p for p in self.place_list if p.id != entity_id]
         self.writes.append(("delete", entity_id))
