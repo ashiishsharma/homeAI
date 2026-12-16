@@ -1,0 +1,163 @@
+"""Using up: the same rules for groceries and for durable things."""
+
+from homebox_alexa.engine import CLASH, HOW_MUCH, WHICH_ITEM, Engine, Pending, Question
+
+
+def item(name, quantity=None, unit="", place="", all_=False) -> Pending:
+    return Pending.from_parsed(
+        {
+            "name": name,
+            "quantity": quantity,
+            "unit": unit,
+            "place": place,
+            "category": "Other",
+            "all": all_,
+        }
+    )
+
+
+def roundtrip(question: Question) -> Question:
+    return Question.from_dict(question.to_dict())
+
+
+def test_finish_sets_zero_and_keeps_place(hb):
+    out = Engine(hb).remove([item("milk", all_=True)])
+
+    milk = hb.item_named("milk")
+    assert milk is not None and milk.quantity == 0 and milk.parent_id == "fridge"
+    assert out.speech == "There's no milk left. It was in the refrigerator."
+    assert out.saved == 1
+
+
+def test_stated_amount_subtracts(hb):
+    out = Engine(hb).remove([item("eggs", 2)])
+
+    assert hb.item_named("eggs").quantity == 4
+    assert out.speech == "You have 4 eggs left, in the refrigerator."
+
+
+def test_using_more_than_recorded_sets_zero_and_says_so(hb):
+    out = Engine(hb).remove([item("eggs", 10)])
+
+    assert hb.item_named("eggs").quantity == 0
+    assert "only had 6" in out.speech
+    assert "refrigerator" in out.speech
+
+
+def test_no_amount_counted_item_loses_one(hb):
+    Engine(hb).remove([item("eggs")])
+
+    assert hb.item_named("eggs").quantity == 5
+
+
+def test_no_amount_measured_item_asks_how_much(hb):
+    engine = Engine(hb)
+    asked = engine.remove([item("rice")])
+
+    assert asked.question.type == HOW_MUCH
+    assert asked.speech == "How much rice did you use?"
+    assert hb.writes == []
+
+    engine.answer(roundtrip(asked.question), "half a kilo", None)
+
+    assert hb.item_named("rice").quantity == 0.5
+
+
+def test_how_much_all_of_it(hb):
+    engine = Engine(hb)
+    asked = engine.remove([item("rice")])
+
+    engine.answer(roundtrip(asked.question), "all of it", None)
+
+    assert hb.item_named("rice").quantity == 0
+
+
+def test_how_much_answer_in_words(hb):
+    engine = Engine(hb)
+    asked = engine.remove([item("rice")])
+
+    engine.answer(roundtrip(asked.question), "two hundred grams", None)
+
+    assert hb.item_named("rice").quantity == 0.8
+
+
+def test_how_much_in_an_unconvertible_unit_asks_again(hb):
+    engine = Engine(hb)
+    asked = engine.remove([item("rice")])
+
+    out = engine.answer(roundtrip(asked.question), "two cups", None)
+
+    assert out.question.type == HOW_MUCH
+    assert hb.writes == []
+
+
+def test_stated_amount_converts_units(hb):
+    Engine(hb).remove([item("rice", 250, "grams")])
+
+    assert hb.item_named("rice").quantity == 0.75
+
+
+def test_removal_unit_clash_asks(hb):
+    engine = Engine(hb)
+    asked = engine.remove([item("milk", 1, "litre")])
+
+    assert asked.question.type == CLASH
+    engine.answer(roundtrip(asked.question), "2", None)
+
+    assert hb.item_named("milk").quantity == 0
+
+
+def test_unknown_item_is_not_found(hb):
+    out = Engine(hb).remove([item("ghee", all_=True)])
+
+    assert out.speech == "I don't have any ghee recorded."
+    assert hb.writes == []
+    assert out.saved == 0
+
+
+def test_found_and_unknown_items_in_one_sentence(hb):
+    out = Engine(hb).remove([item("ghee", all_=True), item("milk", all_=True)])
+
+    assert "I don't have any ghee recorded." in out.speech
+    assert "There's no milk left." in out.speech
+    assert hb.item_named("milk").quantity == 0
+
+
+def test_item_in_two_places_asks_which(hb):
+    hb.add_item("Milk", 1, "pantry", "packet")
+    engine = Engine(hb)
+
+    asked = engine.remove([item("milk", all_=True)])
+
+    assert asked.question.type == WHICH_ITEM
+    assert "refrigerator" in asked.speech and "pantry" in asked.speech
+    assert hb.writes == []
+
+    engine.answer(roundtrip(asked.question), "the pantry", None)
+
+    assert hb.item_named("milk", "pantry").quantity == 0
+    assert hb.item_named("milk", "fridge").quantity == 2
+
+
+def test_place_said_narrows_the_item(hb):
+    hb.add_item("Milk", 1, "pantry", "packet")
+
+    out = Engine(hb).remove([item("milk", all_=True, place="pantry")])
+
+    assert out.question is None
+    assert hb.item_named("milk", "pantry").quantity == 0
+
+
+def test_durable_item_removed_with_the_same_rules(hb):
+    out = Engine(hb).remove([item("drill", all_=True)])
+
+    assert out.speech == "There's no drill left. It was in the attic."
+    assert hb.item_named("drill").quantity == 0
+
+
+def test_remove_records_undo_ops(hb):
+    out = Engine(hb).remove([item("eggs", 2)])
+
+    assert out.undo == [
+        {"op": "qty", "id": hb.item_named("eggs").id, "name": "eggs", "before": 6.0, "unit": ""}
+    ]

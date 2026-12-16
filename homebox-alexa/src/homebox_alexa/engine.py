@@ -17,12 +17,20 @@ Questions travel between turns inside Alexa session attributes, so
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, fields
 
-from .amounts import parse_number
+from .amounts import parse_amount, parse_number
 from .homebox import HomeboxClient
-from .matching import match_places, normalise, place_phrase, same_name, split_words
+from .matching import (
+    descendants,
+    find_items,
+    match_places,
+    normalise,
+    place_phrase,
+    same_name,
+    split_words,
+)
 from .records import Item, Place
 from .speech import clean, join, number, quantity_phrase, sentence
-from .units import canonical, convert, spoken
+from .units import canonical, convert, is_measure, spoken
 
 # Question types.
 WHERE = "where"
@@ -271,7 +279,9 @@ class Engine:
         return None
 
     @staticmethod
-    def _clash(items: list[Pending], index: int, p: Pending, stored: str) -> Question:
+    def _clash(
+        items: list[Pending], index: int, p: Pending, stored: str, kind: str = "add"
+    ) -> Question:
         said = canonical(p.unit)
         name = display(p.name).lower()
         if stored:
@@ -281,7 +291,7 @@ class Engine:
             )
         else:
             prompt = f"You count {name} one by one. How many is a {spoken(said, 1)}?"
-        return Question(CLASH, "add", items, prompt, options=[str(index)], subject=p.name)
+        return Question(CLASH, kind, items, prompt, options=[str(index)], subject=p.name)
 
     def _commit_add(
         self,
@@ -318,7 +328,9 @@ class Engine:
             else:
                 quantity = p.quantity or 1
                 unit = canonical(p.unit)
-                new_id = self.hb.create_item(display(p.name), quantity, p.place_id, unit, p.category)
+                new_id = self.hb.create_item(
+                    display(p.name), quantity, p.place_id, unit, p.category
+                )
                 undo.append({"op": "item", "id": new_id, "name": name})
                 if p.place_id not in new_by_place:
                     new_by_place[p.place_id] = []
@@ -404,8 +416,258 @@ class Engine:
             items[int(q.options[0])].factor = factor
             return self._continue(q, last_place_id)
 
+        if q.type == WHICH_ITEM:
+            stock = {i.id: i for i in self.hb.items()}
+            places = self.hb.places()
+            offered = [
+                (item_id, self._where(stock[item_id], places))
+                for item_id in q.options
+                if item_id in stock
+            ]
+            chosen = choose(text, offered)
+            if chosen is None:
+                return _ask(q)
+            items[int(q.subject)].target_id = chosen
+            return self._continue(q, last_place_id)
+
+        if q.type == HOW_MUCH:
+            p = items[int(q.options[0])]
+            amount = parse_amount(text)
+            if amount is None:
+                return _ask(q)
+            if amount.everything:
+                p.all = True
+                return self._continue(q, last_place_id)
+            stored = self.hb.unit_of(p.target_id)
+            used = (
+                amount.quantity
+                if not amount.unit
+                else convert(amount.quantity, amount.unit, stored)
+            )
+            if used is None:
+                name = display(p.name).lower()
+                q.prompt = f"How much {name} did you use, in {spoken(stored, 2)}?"
+                return _ask(q)
+            p.amount = used
+            return self._continue(q, last_place_id)
+
+        if q.type == LIST_WHICH:
+            places = self.hb.places()
+            offered = [(p.id, place_phrase(p, places)) for p in places if p.id in q.options]
+            offered.sort(key=lambda pair: q.options.index(pair[0]))
+            chosen = choose(text, offered)
+            if chosen is None:
+                return _ask(q)
+            place = next(p for p in places if p.id == chosen)
+            return Outcome(speech=self._listing(place, places, int(q.subject or 12)))
+
         return _ask(q)
 
     def _continue(self, q: Question, last_place_id: str | None) -> Outcome:
         """Pick up resolution where the question left it."""
+        if q.kind == "remove":
+            return self.remove(q.items)
         return self.add(q.items, last_place_id)
+
+    # --- using up ------------------------------------------------------------
+
+    def remove(self, items: list[Pending]) -> Outcome:
+        places = self.hb.places()
+        stock = {item.id: item for item in self.hb.items()}
+        units: dict[str, str] = {}
+
+        for index, p in enumerate(items):
+            # target_id "" means "looked for and not found".
+            if p.target_id is None:
+                matches = find_items(p.name, list(stock.values()))
+                if p.place.strip() and matches:
+                    within = set()
+                    for place in match_places(p.place, places):
+                        within |= descendants(place.id, places)
+                    narrowed = [m for m in matches if m.parent_id in within]
+                    matches = narrowed or matches
+                if not matches:
+                    p.target_id = ""
+                    continue
+                if len(matches) > 1:
+                    wheres = [self._where(m, places) for m in matches]
+                    name = display(p.name).lower()
+                    return _ask(
+                        Question(
+                            WHICH_ITEM,
+                            "remove",
+                            items,
+                            f"The {name} in {' or '.join(wheres)}?",
+                            options=[m.id for m in matches],
+                            subject=str(index),
+                        )
+                    )
+                p.target_id = matches[0].id
+            if not p.target_id:
+                continue
+
+            units[p.target_id] = stored = self.hb.unit_of(p.target_id)
+            if p.all or p.amount is not None:
+                continue
+            if p.quantity is None:
+                if is_measure(stored):
+                    name = display(p.name).lower()
+                    return _ask(
+                        Question(
+                            HOW_MUCH,
+                            "remove",
+                            items,
+                            f"How much {name} did you use?",
+                            options=[str(index)],
+                            subject=p.name,
+                        )
+                    )
+                p.amount = 1
+                continue
+            used = self._added_amount(p, stored)
+            if used is None:
+                return _ask(self._clash(items, index, p, stored, kind="remove"))
+            p.amount = used
+
+        return self._commit_remove(items, stock, units, places)
+
+    def _commit_remove(
+        self,
+        items: list[Pending],
+        stock: dict[str, Item],
+        units: dict[str, str],
+        places: list[Place],
+    ) -> Outcome:
+        undo: list[dict] = []
+        lines: list[str] = []
+        saved = 0
+        for p in items:
+            if not p.target_id:
+                lines.append(f"I don't have any {display(p.name).lower()} recorded.")
+                continue
+            item = stock[p.target_id]
+            stored = units.get(item.id, "")
+            name = item.name.lower()
+            before = item.quantity
+            used = before if p.all else (p.amount or 0)
+            item.quantity = max(0.0, before - used)
+            self.hb.set_quantity(item.id, item.quantity)
+            undo.append(
+                {"op": "qty", "id": item.id, "name": name, "before": before, "unit": stored}
+            )
+            saved += 1
+            where = self._where(item, places)
+            if item.quantity > 0:
+                lines.append(
+                    f"You have {quantity_phrase(name, item.quantity, stored)} left, in {where}."
+                )
+            elif used > before:
+                had = quantity_phrase(name, before, stored)
+                lines.append(f"You only had {had}, so there's none left. It was in {where}.")
+            else:
+                lines.append(f"There's no {name} left. It was in {where}.")
+        return Outcome(speech=clean(" ".join(lines)), undo=undo, saved=saved)
+
+    @staticmethod
+    def _where(item: Item, places: list[Place]) -> str:
+        place = next((p for p in places if p.id == item.parent_id), None)
+        return place_phrase(place, places) if place else "an unknown place"
+
+    # --- finding and listing -------------------------------------------------
+
+    def find(self, spoken_name: str) -> str:
+        places = self.hb.places()
+        matches = find_items(spoken_name, self.hb.items())
+        if not matches:
+            return clean(f"I don't have any {display(spoken_name).lower()} recorded.")
+        lines = []
+        for item in matches:
+            name = item.name.lower()
+            where = self._where(item, places)
+            unit = self.hb.unit_of(item.id)
+            if item.quantity <= 0:
+                lines.append(f"There's no {name} left. It was in {where}.")
+            elif item.quantity == 1 and not unit:
+                lines.append(f"The {name} is in {where}.")
+            else:
+                lines.append(f"You have {quantity_phrase(name, item.quantity, unit)}, in {where}.")
+        return clean(" ".join(lines))
+
+    def list_place(self, spoken_place: str, limit: int) -> Outcome:
+        places = self.hb.places()
+        matches = match_places(spoken_place, places)
+        if not matches:
+            return Outcome(
+                speech=clean(f"I don't have a place called the {display(spoken_place)}.")
+            )
+        if len(matches) > 1:
+            phrases = [place_phrase(m, places) for m in matches]
+            return _ask(
+                Question(
+                    LIST_WHICH,
+                    "list",
+                    [],
+                    sentence(" or ".join(phrases)) + "?",
+                    options=[m.id for m in matches],
+                    subject=str(limit),
+                )
+            )
+        return Outcome(speech=self._listing(matches[0], places, limit))
+
+    def _listing(self, place: Place, places: list[Place], limit: int) -> str:
+        inside = descendants(place.id, places)
+        contents = [i for i in self.hb.items() if i.parent_id in inside]
+        where = place_phrase(place, places)
+        if not contents:
+            return clean(f"There's nothing recorded in {where}.")
+
+        available = sorted((i for i in contents if i.quantity > 0), key=lambda i: i.name.lower())
+        run_out = sorted((i for i in contents if i.quantity <= 0), key=lambda i: i.name.lower())
+
+        lines = []
+        if available:
+            phrases = []
+            for item in available[:limit]:
+                unit = self.hb.unit_of(item.id)
+                name = item.name.lower()
+                if item.quantity == 1 and not unit:
+                    phrases.append(name)
+                else:
+                    phrases.append(quantity_phrase(name, item.quantity, unit))
+            if len(available) > limit:
+                phrases.append(f"{len(available) - limit} more")
+            lines.append(f"In {where}: {join(phrases)}.")
+        else:
+            lines.append(f"There's nothing left in {where}.")
+        if run_out:
+            lines.append(f"You've run out of {join([i.name.lower() for i in run_out])}.")
+        return clean(" ".join(lines))
+
+    # --- undo ------------------------------------------------------------------
+
+    def undo(self, record: list[dict]) -> str:
+        if not record:
+            return "There's nothing to undo."
+        taken_out: list[str] = []
+        restored: list[str] = []
+        removed_places: list[str] = []
+        for op in reversed(record):
+            if op["op"] == "qty":
+                self.hb.set_quantity(op["id"], op["before"])
+                before, unit = op["before"], op.get("unit") or ""
+                amount = f"{number(before)} {spoken(unit, before)}".strip()
+                restored.append(f"{sentence(op['name'])} is back to {amount}.")
+            elif op["op"] == "item":
+                self.hb.delete(op["id"])
+                taken_out.append(op["name"])
+            elif op["op"] == "place":
+                self.hb.delete(op["id"])
+                removed_places.append(op["name"])
+
+        lines = ["Undone."]
+        if taken_out:
+            lines.append(f"I've taken out the {join(list(reversed(taken_out)))}.")
+        lines.extend(reversed(restored))
+        if removed_places:
+            lines.append(f"I've removed the place called the {join(removed_places)}.")
+        return clean(" ".join(lines))
