@@ -24,3 +24,10 @@ def settings() -> Settings:
 @pytest.fixture
 def store(settings: Settings) -> JobStore:
     return JobStore(settings, client=fakeredis.FakeRedis(decode_responses=True))
+
+
+@pytest.fixture
+def hb():
+    from fakes import household
+
+    return household()

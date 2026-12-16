@@ -1,0 +1,222 @@
+"""The Homebox v0.27.1 client, against its entities API."""
+
+import json
+
+import httpx
+import pytest
+import respx
+
+from homebox_alexa.homebox import HomeboxClient, HomeboxUnavailable
+from homebox_alexa.records import Item, Place
+
+API = "http://hb.test/api/v1"
+TYPES = [
+    {"id": "t-loc", "name": "Location", "isLocation": True},
+    {"id": "t-item", "name": "Item", "isLocation": False},
+]
+
+
+def _entity(id_, name, quantity=1, parent=None, is_location=False):
+    return {
+        "id": id_,
+        "name": name,
+        "quantity": quantity,
+        "parent": {"id": parent, "name": "p"} if parent else None,
+        "entityType": {"id": "t", "name": "x", "isLocation": is_location},
+    }
+
+
+def _mock_types_and_tags(tags=None):
+    respx.get(f"{API}/entity-types").mock(return_value=httpx.Response(200, json=TYPES))
+    respx.get(f"{API}/tags").mock(
+        return_value=httpx.Response(200, json=tags if tags is not None else [])
+    )
+
+
+@respx.mock
+def test_places_flattens_the_tree_with_parents(settings):
+    respx.get(f"{API}/entities/tree").mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "k",
+                    "name": "Kitchen",
+                    "type": "location",
+                    "children": [
+                        {"id": "f", "name": "Refrigerator", "type": "location", "children": []}
+                    ],
+                },
+                {"id": "a", "name": "Attic", "type": "location", "children": []},
+            ],
+        )
+    )
+
+    places = HomeboxClient(settings).places()
+
+    assert places == [
+        Place("k", "Kitchen", None),
+        Place("f", "Refrigerator", "k"),
+        Place("a", "Attic", None),
+    ]
+
+
+@respx.mock
+def test_items_skips_locations_and_reads_every_page(settings):
+    pages = {
+        "1": [_entity("k", "Kitchen", is_location=True), _entity("m", "Milk", 2, parent="k")],
+        "2": [_entity("e", "Eggs", 6.5, parent="k")],
+    }
+
+    def page(request):
+        number = request.url.params["page"]
+        return httpx.Response(200, json={"items": pages[number], "page": int(number), "total": 3})
+
+    route = respx.get(f"{API}/entities").mock(side_effect=page)
+
+    items = HomeboxClient(settings).items()
+
+    assert items == [Item("m", "Milk", 2.0, "k"), Item("e", "Eggs", 6.5, "k")]
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_unit_is_read_from_the_custom_field(settings):
+    respx.get(f"{API}/entities/m").mock(
+        return_value=httpx.Response(
+            200, json={"id": "m", "fields": [{"name": "Unit", "type": "text", "textValue": "packet"}]}
+        )
+    )
+    respx.get(f"{API}/entities/d").mock(
+        return_value=httpx.Response(200, json={"id": "d", "fields": []})
+    )
+
+    client = HomeboxClient(settings)
+
+    assert client.unit_of("m") == "packet"
+    assert client.unit_of("d") == ""
+
+
+@respx.mock
+def test_create_item_sets_type_tag_parent_and_unit(settings):
+    _mock_types_and_tags([{"id": "tag-g", "name": "Groceries"}])
+    post = respx.post(f"{API}/entities").mock(
+        return_value=httpx.Response(201, json={"id": "new", "name": "Milk", "description": ""})
+    )
+    put = respx.put(f"{API}/entities/new").mock(return_value=httpx.Response(200, json={}))
+
+    new_id = HomeboxClient(settings).create_item("milk", 2, "f", "packet", "Groceries")
+
+    assert new_id == "new"
+    created = json.loads(post.calls.last.request.content)
+    assert created == {
+        "name": "Milk",
+        "quantity": 2,
+        "parentId": "f",
+        "entityTypeId": "t-item",
+        "tagIds": ["tag-g"],
+    }
+    updated = json.loads(put.calls.last.request.content)
+    assert updated["fields"] == [{"type": "text", "name": "Unit", "textValue": "packet"}]
+    assert (updated["id"], updated["parentId"], updated["tagIds"], updated["quantity"]) == (
+        "new",
+        "f",
+        ["tag-g"],
+        2,
+    )
+    assert updated["entityTypeId"] == "t-item"
+
+
+@respx.mock
+def test_create_item_without_unit_makes_no_put(settings):
+    _mock_types_and_tags([{"id": "tag-g", "name": "Groceries"}])
+    respx.post(f"{API}/entities").mock(return_value=httpx.Response(201, json={"id": "new"}))
+    put = respx.put(url__regex=rf"{API}/entities/.*").mock(return_value=httpx.Response(200))
+
+    HomeboxClient(settings).create_item("eggs", 6, "f", "", "Groceries")
+
+    assert not put.called
+
+
+@respx.mock
+def test_failed_unit_write_removes_the_half_made_item(settings):
+    """Otherwise an item would exist with the wrong unit and no undo record."""
+    _mock_types_and_tags([{"id": "tag-g", "name": "Groceries"}])
+    respx.post(f"{API}/entities").mock(return_value=httpx.Response(201, json={"id": "new"}))
+    respx.put(f"{API}/entities/new").mock(return_value=httpx.Response(500))
+    delete = respx.delete(f"{API}/entities/new").mock(return_value=httpx.Response(204))
+
+    with pytest.raises(HomeboxUnavailable):
+        HomeboxClient(settings).create_item("milk", 2, "f", "packet", "Groceries")
+
+    assert delete.called
+
+
+@respx.mock
+def test_missing_tag_is_created_once(settings):
+    _mock_types_and_tags([])
+    tag_post = respx.post(f"{API}/tags").mock(
+        return_value=httpx.Response(201, json={"id": "tag-t", "name": "Tools"})
+    )
+    respx.post(f"{API}/entities").mock(return_value=httpx.Response(201, json={"id": "new"}))
+    client = HomeboxClient(settings)
+
+    client.create_item("drill", 1, "a", "", "Tools")
+    client.create_item("saw", 1, "a", "", "Tools")
+
+    assert tag_post.call_count == 1
+    assert json.loads(tag_post.calls.last.request.content) == {"name": "Tools"}
+
+
+@respx.mock
+def test_set_quantity_patches_only_quantity(settings):
+    patch = respx.patch(f"{API}/entities/m").mock(return_value=httpx.Response(200, json={}))
+
+    HomeboxClient(settings).set_quantity("m", 0)
+
+    assert json.loads(patch.calls.last.request.content) == {"id": "m", "quantity": 0}
+
+
+@respx.mock
+def test_create_place_uses_the_location_type(settings):
+    _mock_types_and_tags()
+    post = respx.post(f"{API}/entities").mock(return_value=httpx.Response(201, json={"id": "l"}))
+
+    assert HomeboxClient(settings).create_place("Loft", None) == "l"
+
+    assert json.loads(post.calls.last.request.content) == {"name": "Loft", "entityTypeId": "t-loc"}
+
+
+@respx.mock
+def test_delete(settings):
+    route = respx.delete(f"{API}/entities/m").mock(return_value=httpx.Response(204))
+
+    HomeboxClient(settings).delete("m")
+
+    assert route.called
+
+
+@respx.mock
+def test_bearer_key_is_sent(settings):
+    route = respx.get(f"{API}/entities/tree").mock(return_value=httpx.Response(200, json=[]))
+
+    HomeboxClient(settings).places()
+
+    assert route.calls.last.request.headers["authorization"] == "Bearer hb_test"
+
+
+@respx.mock
+def test_unreachable_raises(settings):
+    respx.get(f"{API}/entities/tree").mock(side_effect=httpx.ConnectError("refused"))
+
+    with pytest.raises(HomeboxUnavailable):
+        HomeboxClient(settings).places()
+
+
+@pytest.mark.parametrize("status", [401, 500])
+@respx.mock
+def test_http_error_raises(settings, status):
+    respx.get(f"{API}/entities/tree").mock(return_value=httpx.Response(status))
+
+    with pytest.raises(HomeboxUnavailable):
+        HomeboxClient(settings).places()
