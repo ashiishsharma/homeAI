@@ -43,7 +43,7 @@ SESSION=$(curl -s http://localhost:3100/api/v1/users/login \
   python3 -c 'import json,sys; t=json.load(sys.stdin)["token"]; print(t if t.startswith("Bearer ") else "Bearer " + t)')
 curl -s http://localhost:3100/api/v1/users/self/api-keys \
   -H "Authorization: $SESSION" -H 'Content-Type: application/json' \
-  -d '{"name": "home box alexa", "expiresAt": "2036-01-01T00:00:00Z"}'
+  -d '{"name": "home-box-skill", "expiresAt": "2036-01-01T00:00:00Z"}'
 unset HB_PASS SESSION
 ```
 

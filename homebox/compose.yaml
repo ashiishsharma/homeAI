@@ -1,0 +1,30 @@
+name: homebox
+
+# Homebox, the household inventory that Home Box (../homebox-alexa) reads and
+# writes. A standalone stack, because it holds the only data in this setup
+# that can't be rebuilt: it outlives any one consumer, and backup.sh copies
+# its volume to the USB disk every night.
+#
+# LAN-only. It is NEVER routed through a tunnel in stage 1: the web UI is for
+# the household, and the skill reaches it through this host's port.
+
+services:
+  homebox:
+    # Pinned to a release tag, never the moving "latest" tag. homebox-alexa is written
+    # against this version's entities API; read the release notes and back
+    # up before bumping it (README.md, "Upgrading").
+    image: ghcr.io/sysadminsmedia/homebox:0.27.1
+    env_file: .env
+    environment:
+      HBOX_OPTIONS_ALLOW_ANALYTICS: "false"
+    ports:
+      # Published on all interfaces on purpose: the web UI on the LAN is where
+      # places are set up and mistakes are fixed. homebox-alexa's api reaches
+      # it through the host as http://host.docker.internal:3100.
+      - "3100:7745"
+    volumes:
+      - homebox-data:/data
+    restart: unless-stopped
+
+volumes:
+  homebox-data:
