@@ -1,6 +1,8 @@
+import fakeredis
 import pytest
 
 from homebox_alexa.config import Settings
+from homebox_alexa.jobs import JobStore
 
 
 @pytest.fixture
@@ -17,3 +19,8 @@ def settings() -> Settings:
         homebox_url="http://hb.test",
         homebox_api_key="hb_test",
     )
+
+
+@pytest.fixture
+def store(settings: Settings) -> JobStore:
+    return JobStore(settings, client=fakeredis.FakeRedis(decode_responses=True))

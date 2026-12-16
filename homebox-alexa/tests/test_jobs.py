@@ -1,0 +1,62 @@
+"""The Redis boundary between the Alexa turn and the worker."""
+
+import time
+
+import fakeredis
+
+from homebox_alexa.config import Settings
+from homebox_alexa.jobs import QUEUE_KEY, RESULT_PREFIX, JobStore
+
+
+def test_round_trip(store: JobStore):
+    job_id = store.submit("add", "two eggs", ["Attic"])
+
+    job = store.take(timeout_s=1)
+
+    assert job is not None
+    assert (job.id, job.kind, job.sentence, job.places) == (job_id, "add", "two eggs", ["Attic"])
+
+    store.publish(job_id, {"ok": True})
+    assert store.collect(job_id, timeout_s=1) == {"ok": True}
+
+
+def test_collect_returns_none_when_not_ready(store: JobStore):
+    job_id = store.submit("add", "milk", [])
+
+    assert store.collect(job_id, timeout_s=0.1) is None
+
+
+def test_collect_with_zero_timeout_does_not_block(store: JobStore):
+    job_id = store.submit("add", "milk", [])
+
+    started = time.monotonic()
+    assert store.collect(job_id, timeout_s=0) is None
+    assert time.monotonic() - started < 0.05
+
+
+def test_malformed_job_is_discarded(settings: Settings):
+    fake = fakeredis.FakeRedis(decode_responses=True)
+    store = JobStore(settings, client=fake)
+    fake.lpush(QUEUE_KEY, "not json")
+
+    assert store.take(timeout_s=1) is None
+
+
+def test_result_expires(settings: Settings):
+    fake = fakeredis.FakeRedis(decode_responses=True)
+    store = JobStore(settings, client=fake)
+    job_id = store.submit("remove", "the milk", [])
+
+    store.publish(job_id, {"ok": False, "reason": "x"})
+
+    assert 1 <= fake.ttl(f"{RESULT_PREFIX}{job_id}") <= 600
+
+
+def test_socket_timeout_is_disabled():
+    """redis-py 8 defaults to a 5s socket timeout, which kills every blocking
+    read longer than that. It must be off, explicitly."""
+    store = JobStore(Settings(_env_file=None))
+    kwargs = store._redis.connection_pool.connection_kwargs
+
+    assert kwargs["socket_timeout"] is None
+    assert kwargs["socket_keepalive"] is True
