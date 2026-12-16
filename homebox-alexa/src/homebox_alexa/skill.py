@@ -1,0 +1,535 @@
+"""Alexa intent handlers and the cross-turn state machine.
+
+Alexa is used as speech-to-text and text-to-speech. Add and use-up sentences
+go through the Redis queue to the worker, which only reads them. Everything
+else runs here, synchronously, against Homebox: the inventory rules, the
+follow-up questions, finding, listing and undo. So listing and finding keep
+working when the model is down.
+
+Every turn that waits for the user's next sentence elicits AnswerIntent's
+free-text slot, so the reply is taken whole, however it is worded, and
+``openers.classify`` sorts it by its opening words. Turns waiting for
+"continue" (STILL_WORKING, BUSY) do not elicit, or "continue" would be heard
+as a new sentence.
+
+The cross-turn state lives in session attributes, as small values:
+
+- ``pending_job``, ``pending_kind``: a parse job still on the queue;
+- ``question``: a follow-up question waiting for its answer;
+- ``awaiting``: what a sentence with no opening words means
+  (``"any"``, ``"next_add"`` or ``"next_remove"``);
+- ``last_place``: for "same place";
+- ``saved_count``: for the goodbye;
+- ``undo``: what the last sentence wrote.
+
+A new sentence never replaces a pending one (BUSY): the pending job is
+something you bought, and dropping it would lose it without telling you.
+"""
+
+import copy
+import logging
+
+from ask_sdk_core.dispatch_components import AbstractExceptionHandler, AbstractRequestHandler
+from ask_sdk_core.handler_input import HandlerInput
+from ask_sdk_core.skill_builder import SkillBuilder
+from ask_sdk_core.utils import is_request_type
+from ask_sdk_model import Intent, IntentConfirmationStatus, Slot, SlotConfirmationStatus
+from ask_sdk_model.dialog import ElicitSlotDirective
+
+from . import openers, progressive
+from .config import Settings
+from .engine import NEW_PLACE, Engine, Outcome, Pending, Question
+from .homebox import HomeboxClient, HomeboxUnavailable
+from .jobs import JobStore
+
+log = logging.getLogger(__name__)
+
+# Spoken lines fixed by the spec.
+WELCOME = "Home Box here. What did you put away, use up, or want to find?"
+STILL_WORKING = "Still working on that. Say continue when you're ready."
+BUSY = "I'm still working on your last one. Say continue first."
+NOTHING_WAITING = "There's nothing waiting. What did you put away, use up, or want to find?"
+COULD_NOT = "I couldn't work that out just now. Try again in a moment."
+UNREACHABLE = "I can't reach the inventory right now."
+ONE_MOMENT = "One moment."
+
+REPROMPT = "What did you put away, use up, or want to find?"
+NEXT_ADD = "What else did you buy?"
+NEXT_REMOVE = "What else did you use up?"
+ANYTHING_ELSE = "Anything else?"
+NOT_SAVED = "Your last one wasn't saved."
+NO_ITEMS = f"Sorry, I didn't catch any items in that. {REPROMPT}"
+CAUGHT_NOTHING = "Sorry, I didn't catch that."
+UNCLEAR = f"{CAUGHT_NOTHING} {REPROMPT}"
+LEFT_OUT = "Okay, I've left that out."
+FINISH_FIRST = "Let's finish this first."
+HELP = (
+    "Tell me what you put away, like: I bought two packets of milk, in the fridge. "
+    "Or what you used up, like: I finished the eggs. "
+    "You can ask what's in a place, or where something is. "
+    "Say undo that to take back the last one, and stop when you're done."
+)
+ERROR = "Sorry, something went wrong on my end. Try again in a moment."
+
+# Must match alexa/interaction-model.json; test_interaction_model.py pins it.
+ADD_INTENT = "AddIntent"
+USE_INTENT = "UseIntent"
+USE_UP_INTENT = "UseUpIntent"
+LIST_INTENT = "ListPlaceIntent"
+FIND_INTENT = "FindIntent"
+UNDO_INTENT = "UndoIntent"
+CONTINUE_INTENT = "ContinueIntent"
+ANSWER_INTENT = "AnswerIntent"
+TEXT_SLOT = "text"
+PLACE_SLOT = "place"
+ITEM_SLOT = "item"
+
+_STOP_INTENTS = frozenset({"AMAZON.StopIntent", "AMAZON.CancelIntent", "AMAZON.NavigateHomeIntent"})
+HANDLED_INTENTS = frozenset(
+    {
+        ADD_INTENT,
+        USE_INTENT,
+        USE_UP_INTENT,
+        LIST_INTENT,
+        FIND_INTENT,
+        UNDO_INTENT,
+        CONTINUE_INTENT,
+        ANSWER_INTENT,
+        "AMAZON.YesIntent",
+        "AMAZON.NoIntent",
+        "AMAZON.HelpIntent",
+        "AMAZON.FallbackIntent",
+    }
+    | _STOP_INTENTS
+)
+
+# Session attribute keys.
+PENDING_JOB = "pending_job"
+PENDING_KIND = "pending_kind"
+QUESTION = "question"
+AWAITING = "awaiting"
+LAST_PLACE = "last_place"
+SAVED_COUNT = "saved_count"
+UNDO = "undo"
+
+
+def _fresh_state() -> dict:
+    return {
+        PENDING_JOB: None,
+        PENDING_KIND: None,
+        QUESTION: None,
+        AWAITING: "any",
+        LAST_PLACE: None,
+        SAVED_COUNT: 0,
+        UNDO: [],
+    }
+
+
+def _slot_value(handler_input: HandlerInput, name: str) -> str | None:
+    """Read a slot from either envelope shape.
+
+    Current Alexa requests carry the transcript in ``slotValue``; older ones
+    only set ``value``. Both are accepted so a change on Amazon's side can't
+    silently turn every sentence into "I didn't catch that".
+    """
+    intent = getattr(handler_input.request_envelope.request, "intent", None)
+    slots = getattr(intent, "slots", None) or {}
+    slot = slots.get(name)
+    if slot is None:
+        return None
+    slot_value = getattr(slot, "slot_value", None)
+    value = getattr(slot_value, "value", None) or getattr(slot, "value", None)
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _listen(handler_input: HandlerInput, speech: str, reprompt: str):
+    """Speak, then take the user's next sentence whole as AnswerIntent's text.
+
+    Eliciting is what lets a bare sentence through: Amazon allows a bare
+    SearchQuery utterance only as the answer to a slot elicitation. It is
+    legal from any request, LaunchRequest included, because
+    ``updated_intent`` names the intent to switch to.
+    """
+    elicit = ElicitSlotDirective(
+        slot_to_elicit=TEXT_SLOT,
+        updated_intent=Intent(
+            name=ANSWER_INTENT,
+            confirmation_status=IntentConfirmationStatus.NONE,
+            slots={
+                TEXT_SLOT: Slot(name=TEXT_SLOT, confirmation_status=SlotConfirmationStatus.NONE)
+            },
+        ),
+    )
+    return handler_input.response_builder.speak(speech).ask(reprompt).add_directive(elicit).response
+
+
+class _Turn:
+    """One intent request: the session state plus everything it can do."""
+
+    def __init__(
+        self, handler_input: HandlerInput, settings: Settings, store: JobStore, engine: Engine
+    ) -> None:
+        self.hi = handler_input
+        self.s = settings
+        self.store = store
+        self.engine = engine
+        self.attrs = handler_input.attributes_manager.session_attributes
+        # A one-shot invocation ("ask home box where the ghee is") arrives
+        # with no LaunchRequest before it, so no state yet.
+        for key, value in _fresh_state().items():
+            self.attrs.setdefault(key, value)
+
+    # --- responses -----------------------------------------------------------
+
+    @property
+    def question(self) -> Question | None:
+        data = self.attrs.get(QUESTION)
+        return Question.from_dict(data) if data else None
+
+    def listen(self, speech: str, reprompt: str | None = None):
+        if reprompt is None:
+            q = self.question
+            reprompt = q.prompt if q else REPROMPT
+        return _listen(self.hi, speech, reprompt)
+
+    def wait(self, speech: str):
+        """Speak without eliciting: the next thing expected is "continue"."""
+        return self.hi.response_builder.speak(speech).ask(speech).response
+
+    def end(self, speech: str):
+        return self.hi.response_builder.speak(speech).set_should_end_session(True).response
+
+    def unclear(self):
+        q = self.question
+        return self.listen(f"{CAUGHT_NOTHING} {q.prompt}" if q else UNCLEAR)
+
+    # --- dispatch --------------------------------------------------------------
+
+    def dispatch(self, name: str):
+        text = _slot_value(self.hi, TEXT_SLOT)
+        if name == ADD_INTENT:
+            return self.sentence(openers.ADD, text)
+        if name == USE_INTENT:
+            return self.sentence(openers.REMOVE, text, f"I used {text}")
+        if name == USE_UP_INTENT:
+            return self.sentence(openers.REMOVE_ALL, text, f"I finished {text}")
+        if name == LIST_INTENT:
+            return self.list_place(_slot_value(self.hi, PLACE_SLOT))
+        if name == FIND_INTENT:
+            return self.find(_slot_value(self.hi, ITEM_SLOT))
+        if name == UNDO_INTENT:
+            return self.undo()
+        if name == CONTINUE_INTENT:
+            return self.carry_on()
+        if name == ANSWER_INTENT:
+            return self.free_text(text)
+        if name == "AMAZON.YesIntent":
+            return self.yes()
+        if name == "AMAZON.NoIntent":
+            return self.no()
+        if name in _STOP_INTENTS:
+            return self.goodbye()
+        if name == "AMAZON.HelpIntent":
+            return self.help()
+        return self.unclear()
+
+    def free_text(self, text: str | None):
+        if not text:
+            return self.unclear()
+        kind, payload = openers.classify(text)
+        q = self.question
+        if q is not None:
+            return self.during_question(q, kind, payload, text)
+
+        if kind in (openers.ADD, openers.REMOVE, openers.REMOVE_ALL):
+            return self.sentence(kind, payload)
+        if kind == openers.LIST:
+            return self.list_place(payload)
+        if kind == openers.FIND:
+            return self.find(payload)
+        if kind == openers.UNDO:
+            return self.undo()
+        if kind == openers.CONTINUE:
+            return self.carry_on()
+        if kind == openers.YES:
+            return self.yes()
+        if kind in (openers.NO, openers.DONE, openers.STOP):
+            return self.goodbye()
+        if kind == openers.HELP:
+            return self.help()
+
+        # No opening words: what the sentence means depends on what was just
+        # asked ("What else did you buy?" -> "a kilo of rice").
+        awaiting = self.attrs.get(AWAITING)
+        if awaiting == "next_add":
+            return self.sentence(openers.ADD, text)
+        if awaiting == "next_remove":
+            return self.sentence(openers.REMOVE, text)
+        return self.find(text)
+
+    def during_question(self, q: Question, kind: str, payload: str, text: str):
+        """Free text while a follow-up question is waiting for its answer.
+
+        A few things are always honoured; anything else, opening words
+        included ("I put them in the fridge"), is the answer.
+        """
+        if kind in (openers.STOP, openers.DONE):
+            return self.goodbye()
+        if kind == openers.UNDO:
+            return self.undo()
+        if kind == openers.FIND:
+            return self.find(payload)
+        if kind == openers.LIST:
+            return self.list_place(payload)
+        if kind == openers.CONTINUE:
+            return self.listen(q.prompt)
+        if kind == openers.HELP:
+            return self.help()
+        if q.type != NEW_PLACE:
+            if kind == openers.NO:
+                self.attrs[QUESTION] = None
+                return self.listen(f"{LEFT_OUT} {REPROMPT}")
+            if kind == openers.YES:
+                return self.listen(q.prompt)
+        return self.answer(q, text)
+
+    # --- adding and using up ---------------------------------------------------
+
+    def sentence(self, kind: str, text: str | None, said: str | None = None):
+        """An add or use-up sentence.
+
+        ``said`` is what the model reads when it differs from the slot text
+        (UseIntent's "I used ..."). A pending question takes the raw text as
+        its answer, whichever intent Alexa matched.
+        """
+        if not text:
+            return self.unclear()
+        if self.attrs.get(PENDING_JOB):
+            return self.wait(BUSY)
+        q = self.question
+        if q is not None:
+            return self.answer(q, text)
+        return self.submit(kind, said or text)
+
+    def submit(self, kind: str, sentence: str):
+        places = sorted({place.name for place in self.engine.hb.places()})
+        job_id = self.store.submit(kind, sentence, places)
+        self.attrs[PENDING_JOB] = job_id
+        self.attrs[PENDING_KIND] = kind
+        if self.s.progressive_response:
+            progressive.send(self.hi, ONE_MOMENT)
+        return self.deliver(self.s.first_wait_s)
+
+    def deliver(self, wait_s: float):
+        """Wait briefly for the pending parse, or defer it to "continue"."""
+        job_id = self.attrs.get(PENDING_JOB)
+        result = self.store.collect(job_id, wait_s) if job_id else None
+        if result is None:
+            # Not an error: the job is still running and the session stays
+            # open, so "continue" picks it up.
+            return self.wait(STILL_WORKING)
+
+        kind = self.attrs.get(PENDING_KIND) or openers.ADD
+        self.attrs[PENDING_JOB] = None
+        self.attrs[PENDING_KIND] = None
+
+        if not result.get("ok"):
+            log.warning("job %s not understood: %s", job_id, result.get("reason"))
+            return self.listen(COULD_NOT)
+        items = [
+            Pending.from_parsed(data)
+            for data in result.get("items") or []
+            if isinstance(data, dict)
+        ]
+        items = [p for p in items if p.name]
+        if not items:
+            return self.listen(NO_ITEMS)
+
+        try:
+            if kind == openers.ADD:
+                outcome = self.engine.add(items, self.attrs.get(LAST_PLACE))
+            else:
+                if kind == openers.REMOVE_ALL:
+                    for p in items:
+                        p.all = True
+                outcome = self.engine.remove(items)
+        except HomeboxUnavailable:
+            # The result is off the queue now, so the sentence is gone: say so.
+            log.warning("Homebox unreachable applying job %s", job_id, exc_info=True)
+            return self.listen(f"{UNREACHABLE} {NOT_SAVED}")
+        return self.apply(outcome, "add" if kind == openers.ADD else "remove", fresh=True)
+
+    def answer(self, q: Question, text: str):
+        outcome = self.engine.answer(q, text, self.attrs.get(LAST_PLACE))
+        return self.apply(outcome, q.kind, fresh=False)
+
+    def apply(self, outcome: Outcome, kind: str, fresh: bool):
+        """Record what an outcome wrote, then speak it.
+
+        A new sentence starts a new undo record; each answer to its questions
+        adds to it, so undo covers the sentence whole.
+        """
+        record = [] if fresh else list(self.attrs.get(UNDO) or [])
+        self.attrs[UNDO] = record + outcome.undo
+        self.attrs[SAVED_COUNT] = (self.attrs.get(SAVED_COUNT) or 0) + outcome.saved
+        if outcome.last_place_id:
+            self.attrs[LAST_PLACE] = outcome.last_place_id
+
+        if outcome.question is not None:
+            self.attrs[QUESTION] = outcome.question.to_dict()
+            return self.listen(outcome.speech, outcome.question.prompt)
+
+        self.attrs[QUESTION] = None
+        if kind == "add":
+            awaiting, follow = "next_add", NEXT_ADD
+        elif kind == "remove":
+            awaiting, follow = "next_remove", NEXT_REMOVE
+        else:
+            awaiting, follow = "any", ANYTHING_ELSE
+        self.attrs[AWAITING] = awaiting
+        return self.listen(f"{outcome.speech} {follow}", follow)
+
+    # --- everything that skips the model ---------------------------------------
+
+    def find(self, name: str | None):
+        if not name:
+            return self.unclear()
+        speech = self.engine.find(name)
+        q = self.question
+        if q is not None:
+            return self.listen(f"{speech} {q.prompt}")
+        self.attrs[AWAITING] = "any"
+        return self.listen(f"{speech} {ANYTHING_ELSE}", ANYTHING_ELSE)
+
+    def list_place(self, place: str | None):
+        if not place:
+            return self.unclear()
+        outcome = self.engine.list_place(place, self.s.list_limit)
+        q = self.question
+        if q is not None:
+            # Only one question can wait at a time.
+            if outcome.question is not None:
+                return self.listen(f"{FINISH_FIRST} {q.prompt}")
+            return self.listen(f"{outcome.speech} {q.prompt}")
+        return self.apply(outcome, "list", fresh=False)
+
+    def undo(self):
+        dropped = self.attrs.get(QUESTION) is not None
+        record = list(self.attrs.get(UNDO) or [])
+        self.attrs[QUESTION] = None
+        self.attrs[UNDO] = []
+        if dropped and not record:
+            return self.listen(f"{LEFT_OUT} {REPROMPT}")
+
+        speech = self.engine.undo(record)
+        written = sum(1 for op in record if op.get("op") in ("item", "qty"))
+        self.attrs[SAVED_COUNT] = max(0, (self.attrs.get(SAVED_COUNT) or 0) - written)
+        if dropped:
+            speech = f"{LEFT_OUT} {speech}"
+        return self.listen(f"{speech} {ANYTHING_ELSE}", ANYTHING_ELSE)
+
+    def carry_on(self):
+        q = self.question
+        if q is not None:
+            return self.listen(q.prompt)
+        if self.attrs.get(PENDING_JOB):
+            return self.deliver(self.s.followup_wait_s)
+        return self.listen(NOTHING_WAITING)
+
+    def yes(self):
+        # A question waiting for its answer wins, then a pending job.
+        q = self.question
+        if q is not None:
+            return self.during_question(q, openers.YES, "", "yes")
+        if self.attrs.get(PENDING_JOB):
+            return self.deliver(self.s.followup_wait_s)
+        return self.listen(NOTHING_WAITING)
+
+    def no(self):
+        q = self.question
+        if q is not None:
+            return self.during_question(q, openers.NO, "", "no")
+        return self.goodbye()
+
+    def help(self):
+        q = self.question
+        return self.listen(f"{HELP} {q.prompt if q else REPROMPT}")
+
+    def goodbye(self):
+        """End the session, never hiding a sentence that wasn't saved."""
+        n = self.attrs.get(SAVED_COUNT) or 0
+        saved = f"Saved {n} item{'' if n == 1 else 's'}." if n else ""
+        if self.attrs.get(PENDING_JOB) or self.attrs.get(QUESTION):
+            return self.end(f"{saved} {NOT_SAVED} Bye.".strip())
+        return self.end(f"{saved} Bye." if n else "Okay. Bye.")
+
+
+class LaunchHandler(AbstractRequestHandler):
+    def can_handle(self, handler_input: HandlerInput) -> bool:
+        return is_request_type("LaunchRequest")(handler_input)
+
+    def handle(self, handler_input: HandlerInput):
+        handler_input.attributes_manager.session_attributes.update(_fresh_state())
+        return _listen(handler_input, WELCOME, REPROMPT)
+
+
+class TurnHandler(AbstractRequestHandler):
+    """Every intent, through one state machine."""
+
+    def __init__(self, settings: Settings, store: JobStore, engine: Engine) -> None:
+        self._s = settings
+        self._store = store
+        self._engine = engine
+
+    def can_handle(self, handler_input: HandlerInput) -> bool:
+        if not is_request_type("IntentRequest")(handler_input):
+            return False
+        return handler_input.request_envelope.request.intent.name in HANDLED_INTENTS
+
+    def handle(self, handler_input: HandlerInput):
+        attributes = handler_input.attributes_manager.session_attributes
+        before = copy.deepcopy(attributes)
+        name = handler_input.request_envelope.request.intent.name
+        try:
+            return _Turn(handler_input, self._s, self._store, self._engine).dispatch(name)
+        except HomeboxUnavailable:
+            # Leave the conversation exactly where it was, question included,
+            # so the same answer works once Homebox is back.
+            log.warning("Homebox unreachable during %s", name, exc_info=True)
+            attributes.clear()
+            attributes.update(before)
+            data = before.get(QUESTION)
+            prompt = Question.from_dict(data).prompt if data else REPROMPT
+            speech = f"{UNREACHABLE} {prompt}" if data else UNREACHABLE
+            return _listen(handler_input, speech, prompt)
+
+
+class SessionEndedHandler(AbstractRequestHandler):
+    def can_handle(self, handler_input: HandlerInput) -> bool:
+        return is_request_type("SessionEndedRequest")(handler_input)
+
+    def handle(self, handler_input: HandlerInput):
+        # No speech is permitted in response to SessionEndedRequest.
+        return handler_input.response_builder.response
+
+
+class CatchAllExceptionHandler(AbstractExceptionHandler):
+    def can_handle(self, handler_input: HandlerInput, exception: Exception) -> bool:
+        return True
+
+    def handle(self, handler_input: HandlerInput, exception: Exception):
+        log.exception("unhandled error while serving request", exc_info=exception)
+        return handler_input.response_builder.speak(ERROR).ask(REPROMPT).response
+
+
+def build_skill(settings: Settings, store: JobStore, hb: HomeboxClient):
+    builder = SkillBuilder()
+    # Setting this makes the SDK reject envelopes from any other skill.
+    if settings.skill_id:
+        builder.skill_id = settings.skill_id
+
+    builder.add_request_handler(LaunchHandler())
+    builder.add_request_handler(TurnHandler(settings, store, Engine(hb)))
+    builder.add_request_handler(SessionEndedHandler())
+    builder.add_exception_handler(CatchAllExceptionHandler())
+    return builder.create()
