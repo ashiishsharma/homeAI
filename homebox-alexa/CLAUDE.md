@@ -105,6 +105,11 @@ Things worth preserving:
 - **A new sentence never supersedes a pending one.** advanced-home-ai discards a pending question when a new one arrives, and losing a stale answer is harmless there. Here the pending job is something you bought, and discarding it would lose the item without telling you, which is an anti-goal. So a new add or use-up sentence while one is pending gets *"I'm still working on your last one. Say continue first."* (`BUSY`). Listing, finding and undo still answer straight away.
 - **Nothing that skips the model waits behind a job.** That covers listing, finding, undo, yes/no and the follow-up questions.
 - **Stopping never hides unsaved work.** "Stop", "that's all" or "no" while a job or a question is pending ends with *"Your last one wasn't saved."*
+- **Walking away is told next time.** When Alexa ends the session itself (nobody answered the reprompt) with a job or an add or use-up question pending, `SessionEndedHandler` leaves a note in Redis. The note is per Alexa user and lasts `UNSAVED_TTL_S`, a day (`JobStore.remember_unsaved`). The next launch takes it and says *"Your last one wasn't saved: …"*.
+  - **Within `RESULT_TTL_S`**, the launch asks the question again, or offers the job with *"Should I finish it?"*. The job is offered only if its result is waiting, or the session ended less than `JOB_BUDGET_S` ago.
+  - **Afterwards**, it says *"If you still want it, say it again."*
+  - **"No" to that offer drops the job.** It's the only time a pending job is dropped, and it's flagged by `resumed`.
+  - **One-shot invocations don't read the note.** This note is the only cross-turn state kept outside the session attributes.
 - **Exactly one worker.** The M1's single Ollama model serves one request at a time anyway.
 - **The worker never exits on a queue error or on configuration it can't fix.** A missing `LLM_URL` or `LLM_API_KEY` is logged at ERROR at startup. `JOB_BUDGET_S` (120 s, matching FreeLLMAPI's custom-provider timeout) is only a backstop against a wedged call.
 - **Every failure publishes a result**, `{"ok": false, "reason": …}`, so no turn ever hangs. Unreachable, timeout, HTTP errors and an off-schema reply all become *"I couldn't work that out just now."*, and the worker logs the reason with FreeLLMAPI's `X-Fallback-Trail`.
@@ -128,6 +133,8 @@ The cross-turn state machine is these keys (`skill.py`):
 | `last_place` | The last place saved to, for "same place". |
 | `saved_count` | For the goodbye: "Saved 3 items. Bye." |
 | `undo` | What the last sentence wrote: quantities to restore, items and places to delete. |
+| `said` | The words of the sentence being worked on, for the note left if the session ends before it's saved. |
+| `resumed` | The pending job came back from an earlier session, so "no" leaves it out instead of ending the session. |
 
 A new sentence starts a new `undo` record, and each answer to its questions adds to it. Jobs and results live in Redis with TTLs. A three-item question stays well under 4 KB (`test_session_attributes_stay_small`).
 

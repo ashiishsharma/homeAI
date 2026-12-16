@@ -1,6 +1,7 @@
 """End-to-end turn tests: real ask-sdk dispatch over fake Redis and a fake Homebox."""
 
 import json
+import time
 
 import pytest
 
@@ -12,11 +13,13 @@ from homebox_alexa.skill import (
     BUSY,
     COULD_NOT,
     HANDLED_INTENTS,
+    LEFT_OUT,
     NEXT_ADD,
     NEXT_REMOVE,
     NO_ITEMS,
     NOT_SAVED,
     NOTHING_WAITING,
+    REPROMPT,
     STILL_WORKING,
     UNREACHABLE,
     WELCOME,
@@ -743,3 +746,139 @@ def test_how_much_answer_with_an_opener(session, store, hb):
     turn = session.answer("I used two hundred grams")
     assert hb.item_named("rice").quantity == pytest.approx(0.8)
     assert turn.speech.endswith(NEXT_REMOVE)
+
+
+# --- a session that ends with something unsaved -----------------------------------
+#
+# Walking away from "say continue", or from a question, ends the session
+# without the skill ending it. The next "open home box" says what wasn't
+# saved, and offers to finish it while that's still possible.
+
+
+def _later(monkeypatch, seconds: float) -> None:
+    now = time.time()
+    monkeypatch.setattr(skill_module, "_now", lambda: now + seconds)
+
+
+def _walk_away_from_a_late_job(session, store):
+    thread, _ = worker_replies(store, parsed(item("butter", 1, place="fridge")), delay_s=0.5)
+    assert session.answer("I bought butter for the fridge").speech == STILL_WORKING
+    session.end()
+    thread.join(3)
+
+
+@pytest.mark.parametrize(
+    "finish",
+    [lambda s: s.intent("ContinueIntent"), lambda s: s.intent("AMAZON.YesIntent")],
+    ids=["continue", "yes"],
+)
+def test_a_job_left_behind_is_told_next_launch_and_can_be_finished(
+    skill, session, store, hb, finish
+):
+    _walk_away_from_a_late_job(session, store)
+    assert hb.item_named("butter") is None
+
+    later = Session(skill)
+    turn = later.launch()
+    assert turn.speech == (
+        "Home Box here. Your last one wasn't saved: I bought butter for the fridge. "
+        "Should I finish it?"
+    )
+    assert not turn.ends_session
+    assert not turn.listens  # waiting for yes, no or continue, like STILL_WORKING
+
+    turn = finish(later)
+    assert "Saved" in turn.speech
+    assert hb.item_named("butter", "fridge") is not None
+
+
+def test_no_leaves_a_resumed_job_out_and_carries_on(skill, session, store, hb):
+    _walk_away_from_a_late_job(session, store)
+    later = Session(skill)
+    later.launch()
+
+    turn = later.intent("AMAZON.NoIntent")
+    assert turn.speech == f"{LEFT_OUT} {REPROMPT}"
+    assert turn.listens
+    assert not turn.ends_session
+    assert later.attributes["pending_job"] is None
+    assert hb.item_named("butter") is None
+
+    # Dropped for real: the next sentence isn't refused as BUSY.
+    turn, _ = with_worker(
+        store,
+        parsed(item("jam", 1, place="fridge")),
+        lambda: later.answer("I bought jam for the fridge"),
+    )
+    assert "Saved" in turn.speech
+
+
+def test_a_question_left_behind_is_asked_again_next_launch(skill, session, store, hb):
+    with_worker(store, parsed(item("butter", 1)), lambda: session.answer("I bought butter"))
+    session.end()
+
+    later = Session(skill)
+    turn = later.launch()
+    assert turn.speech == (
+        "Home Box here. Your last one wasn't saved: I bought butter. "
+        "Where are you keeping the butter?"
+    )
+    assert turn.listens
+
+    assert "Saved" in later.answer("the fridge").speech
+    assert hb.item_named("butter", "fridge") is not None
+
+
+def test_a_job_that_never_answered_asks_you_to_say_it_again(
+    skill, session, store, settings, monkeypatch
+):
+    # No worker at all: the result never comes.
+    assert session.answer("I bought butter for the fridge").speech == STILL_WORKING
+    session.end()
+    _later(monkeypatch, settings.job_budget_s + 1)
+
+    later = Session(skill)
+    turn = later.launch()
+    assert turn.speech == (
+        "Home Box here. Your last one wasn't saved: I bought butter for the fridge. "
+        "If you still want it, say it again."
+    )
+    assert turn.listens
+    assert later.attributes["pending_job"] is None
+
+
+def test_a_question_too_old_to_finish_asks_you_to_say_it_again(
+    skill, session, store, settings, monkeypatch
+):
+    with_worker(store, parsed(item("butter", 1)), lambda: session.answer("I bought butter"))
+    session.end()
+    _later(monkeypatch, settings.result_ttl_s + 1)
+
+    later = Session(skill)
+    turn = later.launch()
+    assert turn.speech == (
+        "Home Box here. Your last one wasn't saved: I bought butter. "
+        "If you still want it, say it again."
+    )
+    assert later.attributes["question"] is None
+
+
+def test_what_was_not_saved_is_told_once(skill, session, store):
+    with_worker(store, parsed(item("butter", 1)), lambda: session.answer("I bought butter"))
+    session.end()
+
+    Session(skill).launch()
+    assert Session(skill).launch().speech == WELCOME
+
+
+def test_nothing_unsaved_leaves_nothing_to_tell(skill, session, store):
+    with_worker(
+        store,
+        parsed(item("butter", 1, place="fridge")),
+        lambda: session.answer("I bought butter for the fridge"),
+    )
+    # A listing question saves nothing, so leaving it unanswered loses nothing.
+    assert session.answer("what's in the almirah").speech.endswith("?")
+    session.end()
+
+    assert Session(skill).launch().speech == WELCOME

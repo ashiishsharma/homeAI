@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     # How long a parse result waits for the turn (or "continue") that
     # collects it. Parse results are small and short-lived.
     result_ttl_s: int = 600
+    # How long the next launch can still say what a session left unsaved
+    # when it ended unanswered. Finishing it is offered only while the
+    # parse result is still kept (result_ttl_s); after that, the launch just
+    # says what wasn't saved.
+    unsaved_ttl_s: int = 86400
     # How long the worker blocks on an empty queue before polling again,
     # and how long it waits after a queue error before retrying.
     queue_poll_s: int = 5

@@ -191,6 +191,7 @@ Say *"Alexa, open home box"*. It should answer *"Home Box here. What did you put
 - [ ] From the GL752VW, `curl /parse/<token>` with the same sentence, against the local model and a cloud engine.
 - [ ] "Undo that" right after a two-item add.
 - [ ] "Used some rice" for rice stored in kilos.
+- [ ] Walking away. Say an add, hear *"Still working on that…"*, say nothing until the Echo stops listening, then *"Alexa, open home box"* within ten minutes. It should start *"Your last one wasn't saved: …"* and ask *"Should I finish it?"*; yes saves it. Do the same once while it's asking *"Where are you keeping…?"*. This also proves Alexa's session-ended request carries the session attributes, which the tests can only assume. If it opens with the plain welcome instead, look for *"session ended with an unsaved sentence"* in `docker compose logs api`.
 
 A sentence that takes longer than `FIRST_WAIT_S` (5.5 s) answers *"Still working on that. Say continue when you're ready."* Say **continue** to collect it. That's the design working, not a failure.
 

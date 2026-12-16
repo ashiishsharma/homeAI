@@ -5,7 +5,7 @@ import time
 import fakeredis
 
 from homebox_alexa.config import Settings
-from homebox_alexa.jobs import QUEUE_KEY, RESULT_PREFIX, JobStore
+from homebox_alexa.jobs import QUEUE_KEY, RESULT_PREFIX, UNSAVED_PREFIX, JobStore
 
 
 def test_round_trip(store: JobStore):
@@ -60,3 +60,37 @@ def test_socket_timeout_is_disabled():
 
     assert kwargs["socket_timeout"] is None
     assert kwargs["socket_keepalive"] is True
+
+
+# --- the note left when a session ends with something unsaved -------------------
+
+
+def test_unsaved_note_is_taken_once_and_only_by_its_user(store: JobStore):
+    store.remember_unsaved("user-1", {"said": "I bought butter"})
+
+    assert store.take_unsaved("user-2") is None
+    assert store.take_unsaved("user-1") == {"said": "I bought butter"}
+    assert store.take_unsaved("user-1") is None
+
+
+def test_unsaved_note_expires(store: JobStore, settings: Settings):
+    store.remember_unsaved("user-1", {"said": "I bought butter"})
+    ttl = store._redis.ttl(f"{UNSAVED_PREFIX}user-1")
+    assert 0 < ttl <= settings.unsaved_ttl_s
+
+
+def test_has_result(store: JobStore):
+    assert not store.has_result("job-1")
+    store.publish("job-1", {"ok": True})
+    assert store.has_result("job-1")
+
+
+def test_notes_never_raise_when_redis_is_down(settings: Settings):
+    """A session ending can't speak, and a launch must still welcome you."""
+    server = fakeredis.FakeServer()
+    server.connected = False
+    down = JobStore(settings, client=fakeredis.FakeRedis(server=server, decode_responses=True))
+
+    down.remember_unsaved("user-1", {"said": "I bought butter"})
+    assert down.take_unsaved("user-1") is None
+    assert down.has_result("job-1") is False

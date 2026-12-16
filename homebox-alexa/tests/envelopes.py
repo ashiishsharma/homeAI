@@ -62,6 +62,15 @@ def answer(text: str, attributes: dict | None = None) -> dict:
     return intent("AnswerIntent", {"text": text}, attributes)
 
 
+def session_ended(reason: str = "EXCEEDED_MAX_REPROMPTS") -> dict:
+    """What Alexa sends when a session ends without the skill ending it:
+    nobody answered the reprompt, the user went to another skill, or an
+    error. It carries the session attributes; no speech is allowed back."""
+    return _envelope(
+        {"type": "SessionEndedRequest", "requestId": "r2", "locale": "en-IN", "reason": reason}
+    )
+
+
 class Turn:
     """A dispatched turn, unwrapped into the bits the tests care about."""
 
@@ -111,6 +120,9 @@ class Session:
 
     def intent(self, name: str, **slots: str) -> Turn:
         return self._send(intent(name, slots))
+
+    def end(self, reason: str = "EXCEEDED_MAX_REPROMPTS") -> Turn:
+        return self._send(session_ended(reason))
 
 
 def item(name, quantity=None, unit="", place="", category="Groceries", all_=False) -> dict:

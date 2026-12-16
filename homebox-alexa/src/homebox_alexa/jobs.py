@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 QUEUE_KEY = "homebox_alexa:jobs"
 RESULT_PREFIX = "homebox_alexa:result:"
+UNSAVED_PREFIX = "homebox_alexa:unsaved:"
 
 
 @dataclass
@@ -110,6 +111,48 @@ class JobStore:
         except json.JSONDecodeError:
             log.error("discarding malformed result for job %s", job_id)
             return {"ok": False, "reason": "malformed result"}
+
+    def has_result(self, job_id: str) -> bool:
+        """Whether this job's result is waiting to be collected."""
+        try:
+            return bool(self._redis.exists(f"{RESULT_PREFIX}{job_id}"))
+        except redis.RedisError:
+            log.exception("failed to check for the result of job %s", job_id)
+            return False
+
+    # --- what a session left unsaved (the api) ----------------------------
+    #
+    # When a session ends without the skill ending it (nobody answered),
+    # whatever was still unsaved is noted here, per Alexa user, so the next
+    # launch can say so. Neither side may fail a turn: a session ending
+    # can't speak, and a launch must still welcome you.
+
+    def remember_unsaved(self, user_id: str, note: dict) -> None:
+        try:
+            self._redis.set(
+                f"{UNSAVED_PREFIX}{user_id}", json.dumps(note), ex=self._s.unsaved_ttl_s
+            )
+        except redis.RedisError:
+            log.exception("failed to keep a note of an unsaved sentence")
+
+    def take_unsaved(self, user_id: str) -> dict | None:
+        key = f"{UNSAVED_PREFIX}{user_id}"
+        try:
+            pipe = self._redis.pipeline()
+            pipe.get(key)
+            pipe.delete(key)
+            raw, _ = pipe.execute()
+        except redis.RedisError:
+            log.exception("failed to read the note of an unsaved sentence")
+            return None
+        if not raw:
+            return None
+        try:
+            note = json.loads(raw)
+        except json.JSONDecodeError:
+            log.error("discarding a malformed note of an unsaved sentence")
+            return None
+        return note if isinstance(note, dict) else None
 
     # --- consumer side (the worker) --------------------------------------
 

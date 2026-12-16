@@ -28,6 +28,7 @@ something you bought, and dropping it would lose it without telling you.
 
 import copy
 import logging
+import time
 
 from ask_sdk_core.dispatch_components import AbstractExceptionHandler, AbstractRequestHandler
 from ask_sdk_core.handler_input import HandlerInput
@@ -41,8 +42,12 @@ from .config import Settings
 from .engine import NEW_PLACE, Engine, Outcome, PartlySaved, Pending, Question
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .jobs import JobStore
+from .speech import clean
 
 log = logging.getLogger(__name__)
+
+# The clock, for how old a note of something unsaved is.
+_now = time.time
 
 # Spoken lines fixed by the spec.
 WELCOME = "Home Box here. What did you put away, use up, or want to find?"
@@ -69,6 +74,10 @@ CAUGHT_NOTHING = "Sorry, I didn't catch that."
 UNCLEAR = f"{CAUGHT_NOTHING} {REPROMPT}"
 LEFT_OUT = "Okay, I've left that out."
 FINISH_FIRST = "Let's finish this first."
+# The next launch after a session ended with something unsaved.
+LEFT_UNSAVED = "Home Box here. Your last one wasn't saved: {said}."
+FINISH_IT = "Should I finish it?"
+SAY_IT_AGAIN = "If you still want it, say it again."
 HELP = (
     "Tell me what you put away, like: I bought two packets of milk, in the fridge. "
     "Or what you used up, like: I finished the eggs. "
@@ -117,6 +126,11 @@ AWAITING = "awaiting"
 LAST_PLACE = "last_place"
 SAVED_COUNT = "saved_count"
 UNDO = "undo"
+# The words of the sentence being worked on, for the note left if the
+# session ends before it's saved.
+SAID = "said"
+# The pending job came back from an earlier session, so "no" drops it.
+RESUMED = "resumed"
 
 
 def _fresh_state() -> dict:
@@ -128,6 +142,8 @@ def _fresh_state() -> dict:
         LAST_PLACE: None,
         SAVED_COUNT: 0,
         UNDO: [],
+        SAID: None,
+        RESUMED: False,
     }
 
 
@@ -259,7 +275,9 @@ class _Turn:
             return self.carry_on()
         if kind == openers.YES:
             return self.yes()
-        if kind in (openers.NO, openers.DONE, openers.STOP):
+        if kind == openers.NO:
+            return self.no()
+        if kind in (openers.DONE, openers.STOP):
             return self.goodbye()
         if kind == openers.HELP:
             return self.help()
@@ -322,6 +340,7 @@ class _Turn:
         job_id = self.store.submit(kind, sentence, places)
         self.attrs[PENDING_JOB] = job_id
         self.attrs[PENDING_KIND] = kind
+        self.attrs[SAID] = sentence
         if self.s.progressive_response:
             progressive.send(self.hi, ONE_MOMENT)
         return self.deliver(self.s.first_wait_s)
@@ -338,6 +357,7 @@ class _Turn:
         kind = self.attrs.get(PENDING_KIND) or openers.ADD
         self.attrs[PENDING_JOB] = None
         self.attrs[PENDING_KIND] = None
+        self.attrs[RESUMED] = False
 
         if not result.get("ok"):
             log.warning("job %s not understood: %s", job_id, result.get("reason"))
@@ -459,6 +479,12 @@ class _Turn:
         q = self.question
         if q is not None:
             return self.during_question(q, openers.NO, "", "no")
+        if self.attrs.get(RESUMED) and self.attrs.get(PENDING_JOB):
+            # "Should I finish it?" -- no: you've been told it wasn't saved.
+            self.attrs[PENDING_JOB] = None
+            self.attrs[PENDING_KIND] = None
+            self.attrs[RESUMED] = False
+            return self.listen(f"{LEFT_OUT} {REPROMPT}")
         return self.goodbye()
 
     def help(self):
@@ -474,12 +500,94 @@ class _Turn:
         return self.end(f"{saved} Bye." if n else "Okay. Bye.")
 
 
+def _user_id(handler_input: HandlerInput) -> str | None:
+    envelope = handler_input.request_envelope
+    system = getattr(envelope.context, "system", None) if envelope.context else None
+    for holder in (system, envelope.session):
+        user = getattr(holder, "user", None)
+        if user is not None and user.user_id:
+            return user.user_id
+    return None
+
+
+def _unsaved_note(attributes: dict) -> dict | None:
+    """What a session is leaving unsaved, or None.
+
+    A parse job still pending, or a question about an add or use-up
+    sentence. A listing question saves nothing, so leaving it loses nothing.
+    """
+    said = str(attributes.get(SAID) or "").strip()
+    job = attributes.get(PENDING_JOB)
+    question = attributes.get(QUESTION)
+    if question and question.get("kind") not in ("add", "remove"):
+        question = None
+    if not said or not (job or question):
+        return None
+    return {
+        "said": said[:200],
+        "job": job,
+        "kind": attributes.get(PENDING_KIND),
+        "question": question,
+        "last_place": attributes.get(LAST_PLACE),
+        "at": _now(),
+    }
+
+
+def _resume(handler_input: HandlerInput, settings: Settings, store: JobStore, note: dict):
+    """The launch after a session ended with something unsaved.
+
+    Within ``result_ttl_s`` the sentence can be finished: a question is
+    asked again, and a parse job is offered ("Should I finish it?") if its
+    result is waiting or may still come. After that, or if the job never
+    answered, the launch only says what wasn't saved.
+    """
+    attributes = handler_input.attributes_manager.session_attributes
+    said = str(note.get("said") or "").strip()
+    told = LEFT_UNSAVED.format(said=clean(said).rstrip(".!? "))
+    try:
+        age = _now() - float(note.get("at") or 0)
+        fresh = age <= settings.result_ttl_s
+        question = note.get("question")
+        job = note.get("job")
+        if fresh and question:
+            prompt = Question.from_dict(question).prompt
+            attributes.update({QUESTION: question, SAID: said, LAST_PLACE: note.get("last_place")})
+            return _listen(handler_input, f"{told} {prompt}", prompt)
+        if fresh and job and (store.has_result(job) or age < settings.job_budget_s):
+            attributes.update(
+                {
+                    PENDING_JOB: job,
+                    PENDING_KIND: note.get("kind") or openers.ADD,
+                    SAID: said,
+                    LAST_PLACE: note.get("last_place"),
+                    RESUMED: True,
+                }
+            )
+            # Like STILL_WORKING, this waits for yes, no or continue, so it
+            # doesn't elicit.
+            return (
+                handler_input.response_builder.speak(f"{told} {FINISH_IT}").ask(FINISH_IT).response
+            )
+    except (KeyError, TypeError, ValueError):
+        log.warning("couldn't pick up a malformed note of an unsaved sentence", exc_info=True)
+        attributes.update(_fresh_state())
+    return _listen(handler_input, f"{told} {SAY_IT_AGAIN}", REPROMPT)
+
+
 class LaunchHandler(AbstractRequestHandler):
+    def __init__(self, settings: Settings, store: JobStore) -> None:
+        self._s = settings
+        self._store = store
+
     def can_handle(self, handler_input: HandlerInput) -> bool:
         return is_request_type("LaunchRequest")(handler_input)
 
     def handle(self, handler_input: HandlerInput):
         handler_input.attributes_manager.session_attributes.update(_fresh_state())
+        user = _user_id(handler_input)
+        note = self._store.take_unsaved(user) if user else None
+        if note and note.get("said"):
+            return _resume(handler_input, self._s, self._store, note)
         return _listen(handler_input, WELCOME, REPROMPT)
 
 
@@ -526,10 +634,26 @@ class TurnHandler(AbstractRequestHandler):
 
 
 class SessionEndedHandler(AbstractRequestHandler):
+    """Alexa ended the session, not the skill: nobody answered the reprompt,
+    the user went elsewhere, or an error. Whatever was unsaved is noted for
+    the next launch, because nobody heard "wasn't saved" this time."""
+
+    def __init__(self, store: JobStore) -> None:
+        self._store = store
+
     def can_handle(self, handler_input: HandlerInput) -> bool:
         return is_request_type("SessionEndedRequest")(handler_input)
 
     def handle(self, handler_input: HandlerInput):
+        try:
+            note = _unsaved_note(handler_input.attributes_manager.session_attributes or {})
+            user = _user_id(handler_input)
+            if note and user:
+                self._store.remember_unsaved(user, note)
+                log.info("session ended with an unsaved sentence; noted for the next launch")
+        except Exception:
+            # Nothing can be spoken here, and the session is over either way.
+            log.exception("couldn't note what a session left unsaved")
         # No speech is permitted in response to SessionEndedRequest.
         return handler_input.response_builder.response
 
@@ -549,8 +673,8 @@ def build_skill(settings: Settings, store: JobStore, hb: HomeboxClient):
     if settings.skill_id:
         builder.skill_id = settings.skill_id
 
-    builder.add_request_handler(LaunchHandler())
+    builder.add_request_handler(LaunchHandler(settings, store))
     builder.add_request_handler(TurnHandler(settings, store, Engine(hb)))
-    builder.add_request_handler(SessionEndedHandler())
+    builder.add_request_handler(SessionEndedHandler(store))
     builder.add_exception_handler(CatchAllExceptionHandler())
     return builder.create()

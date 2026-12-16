@@ -231,6 +231,12 @@ Alexa: Saved two packets of milk and six eggs, in the refrigerator. What else di
 
 **One deliberate difference: a new sentence never replaces a pending one** *(my call)*. In `advanced-home-ai`, a new question discards the pending one, and losing a stale answer there is harmless. Here, the pending job is something you bought, and discarding it would lose that item without telling you, which is one of the anti-goals. So if you say a new add or remove sentence while one is still pending, Home Box answers "I'm still working on your last one. Say continue first." You then repeat the new sentence. Listing, finding and undo still answer straight away, because they don't use the queue.
 
+**Walking away mid-sentence** *(your decision, 2026-12-16)*. A session can end without Home Box ending it while a sentence is still unsaved: its parse job is pending, or a question about it is unanswered, and nobody answers the reprompt. Alexa then sends a session-ended request carrying the session state, and Home Box keeps a short note in Redis under the Alexa user id, for a day. The next "open home box" starts with "Your last one wasn't saved: *the sentence*."
+- Within ten minutes (`RESULT_TTL_S`) it can be finished. A question is asked again. A pending job gets "Should I finish it?": yes or continue finishes it, with the usual read-back, and no leaves it out.
+- After that, or if the model never answered, it adds "If you still want it, say it again."
+
+Nothing is saved without being read back. This note is the one piece of cross-turn state outside the session, and like everything in Redis it is scratch.
+
 **What stays synchronous:** listing, finding, undo, yes/no answers and the follow-up questions (place, units, "how much"). They never wait behind a model job, so they keep working when the M1 Pro or FreeLLMAPI is down.
 
 **A test door for the pipeline** *(my call)*: `POST /parse/{token}` on the LAN, using the token only, the way `/chat/{token}` works in the other skills.
@@ -245,6 +251,7 @@ Alexa: Saved two packets of milk and six eggs, in the refrigerator. What else di
 | The model is still working after `FIRST_WAIT_S` | "Still working on that. Say continue when you're ready." The session stays open, and "continue" collects the result. |
 | FreeLLMAPI or the model is unreachable or rejects the request, the reply fails the schema, or the job exceeds `JOB_BUDGET_S` | "I couldn't work that out just now. Try again in a moment." The worker logs the status and FreeLLMAPI's `X-Fallback-Trail`. Listing and finding still work. |
 | "Continue" when nothing is pending | "There's nothing waiting. What did you put away, use up, or want to find?" |
+| A session ended unanswered with a sentence unsaved | On the next launch: "Home Box here. Your last one wasn't saved: …", then "Should I finish it?" or the question again; once too old to finish, "If you still want it, say it again." |
 | Homebox is unreachable | "I can't reach the inventory right now." |
 | The item isn't found when using up | "I don't have any ghee recorded." |
 | The match is ambiguous (two places, two similar items) | A short which-one question. |
