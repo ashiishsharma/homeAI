@@ -151,6 +151,29 @@ def test_parse_requires_the_token(build_main):
     assert module.store._redis.llen("homebox_alexa:jobs") == 0
 
 
+def test_parse_checks_the_token_before_the_body(build_main):
+    """A bad or empty body must not reveal the door: a wrong token is a 404 first.
+
+    Otherwise a mis-scoped tunnel shows anyone on the internet a 422 that
+    names the body's fields, confirming the route exists.
+    """
+    module = build_main(fake_redis=True, ENDPOINT_TOKEN=TOKEN, LAN_WAIT_S="0.2")
+    bodies = [
+        {"json": {}},
+        {"json": {"utterance": ""}},
+        {"json": {"utterance": "milk", "kind": "eat"}},
+        {"content": b"not json", "headers": {"Content-Type": "application/json"}},
+        {},
+    ]
+    with TestClient(module.app) as client:
+        for path in ("/parse/wrong", "/parse"):
+            for body in bodies:
+                response = client.post(path, **body)
+                assert response.status_code == 404, (path, body)
+                assert response.json() == {"detail": "not found"}
+    assert module.store._redis.llen("homebox_alexa:jobs") == 0
+
+
 def test_parse_returns_items_engine_and_timing(build_main):
     module = build_main(fake_redis=True, ENDPOINT_TOKEN=TOKEN, LAN_WAIT_S="5")
     thread, seen = fake_worker(module.store, RESULT)

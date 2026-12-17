@@ -23,8 +23,9 @@ from ask_sdk_webservice_support.verifier import VerificationException
 from ask_sdk_webservice_support.webservice_handler import WebserviceSkillHandler
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from .config import get_settings
 from .homebox import HomeboxClient, HomeboxUnavailable
@@ -161,16 +162,29 @@ async def _parse(payload: ParseRequest) -> Response:
     return JSONResponse(body)
 
 
+async def _read_parse_request(request: Request) -> ParseRequest:
+    """The body, read only once the token has been accepted.
+
+    Declaring the body as a parameter would make FastAPI validate it before
+    the route runs, so a wrong token with a bad body got a 422 naming the
+    fields, which confirms the door exists. Read here, it can't.
+    """
+    try:
+        return ParseRequest.model_validate_json(await request.body())
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors(include_url=False)) from None
+
+
 @app.post("/parse")
-async def parse(payload: ParseRequest) -> Response:
+async def parse(request: Request) -> Response:
     if settings.endpoint_token:
         return _not_found()
-    return await _parse(payload)
+    return await _parse(await _read_parse_request(request))
 
 
 @app.post("/parse/{token}")
-async def parse_with_token(token: str, payload: ParseRequest) -> Response:
+async def parse_with_token(token: str, request: Request) -> Response:
     if not _token_accepted(token):
         log.warning("rejected parse request with bad endpoint token")
         return _not_found()
-    return await _parse(payload)
+    return await _parse(await _read_parse_request(request))
