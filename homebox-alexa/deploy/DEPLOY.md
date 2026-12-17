@@ -102,7 +102,7 @@ This proves the M1 answers a real extraction, with valid JSON, through FreeLLMAP
 docker compose exec -T worker python - <<'EOF'
 import json, time, httpx
 from homebox_alexa.config import get_settings
-from homebox_alexa.parsing import RESPONSE_FORMAT, build_messages
+from homebox_alexa.parsing import RESPONSE_FORMAT, build_messages, read_reply
 
 s = get_settings()
 sentence = "I bought two packets of milk and six eggs, both in the fridge"
@@ -113,21 +113,37 @@ body = {
     "temperature": 0,
     "stream": False,
 }
+print("POST", f"{s.llm_url}/chat/completions", "model:", s.llm_model)
 started = time.monotonic()
 r = httpx.post(f"{s.llm_url}/chat/completions", json=body,
                headers={"Authorization": f"Bearer {s.llm_api_key}"}, timeout=120)
 print(r.status_code, f"{time.monotonic() - started:.1f}s",
-      "model:", s.llm_model, "X-Routed-Via:", r.headers.get("x-routed-via"))
-print(json.dumps(json.loads(r.json()["choices"][0]["message"]["content"]), indent=2))
+      "X-Routed-Via:", r.headers.get("x-routed-via"),
+      "X-Fallback-Trail:", r.headers.get("x-fallback-trail"))
+try:
+    content = r.json()["choices"][0]["message"]["content"]
+except (ValueError, KeyError, IndexError, TypeError):
+    raise SystemExit(f"FAILED, FreeLLMAPI said: {r.text[:600]}")
+items = read_reply(content)
+if items is None:
+    raise SystemExit(f"OFF-SCHEMA, the worker would reject this reply:\n{content[:600]}")
+print(json.dumps([i.model_dump() for i in items], indent=2))
 EOF
 ```
 
 Check that:
 
-- the status is 200 and the reply parses as JSON with two items (milk 2 packets, eggs 6, both in "Refrigerator");
+- the status is 200 and two items are printed (milk 2 packets, eggs 6, both in "Refrigerator"). They're checked with the worker's own validator, so `OFF-SCHEMA` means the worker would answer *"I couldn't work that out"* with this model;
 - `X-Routed-Via` names the M1's Ollama custom provider.
 
 Then repeat it once with a cloud model id, to prove switching is configuration only. Insert `-e LLM_MODEL=<a cloud id from /v1/models>` after `exec -T`. `X-Routed-Via` should now name that provider.
+
+A `FAILED` line prints FreeLLMAPI's own error. A 404 that comes back in under a second, with no `X-Routed-Via`, never reached a provider. Two messages explain it:
+
+- *"Model '…' is disabled or is not in the catalog"*: that id isn't switched on in the M1's FreeLLMAPI. Turn it on in the dashboard (and add the provider's key), or pick an id that `GET /v1/models` lists.
+- *"No endpoint at POST …"*: `LLM_URL` in `.env` must end in `/v1`. Fix it and run `docker compose up -d`.
+
+Free cloud tiers can be small. FreeLLMAPI's catalogue puts `gemini-2.5-flash` at about 20 requests a day, and `gemini-2.5-flash-lite` at about 1000, which is the better pick for testing.
 
 ## 8. The `/parse` Door, From the LAN
 
