@@ -177,7 +177,19 @@
             "what's kept in {place}",
             "list everything in {place}",
             "list the items in {place}",
-            "list {place}"
+            "list {place}",
+            "what all i have in {place}",
+            "what all we have in {place}",
+            "what all do i have in {place}",
+            "what all items do i have in {place}",
+            "what all items do we have in {place}",
+            "what all have i got in {place}",
+            "what all have we got in {place}",
+            "what all is kept in {place}",
+            "what all is available in {place}",
+            "what i have in {place}",
+            "what we have in {place}",
+            "what have i got in {place}"
           ]
         },
         {

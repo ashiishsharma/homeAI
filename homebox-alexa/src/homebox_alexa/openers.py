@@ -61,7 +61,10 @@ LIST_OPENERS = (
     "what is there in", "what's there in", "what do we have in", "what do i have in",
     "what have we got in", "what is in", "what's in", "what is inside", "what's inside",
     "what is kept in", "what's kept in", "list everything in", "list the items in",
-    "list",
+    "list", "what all i have in", "what all we have in", "what all do i have in",
+    "what all items do i have in", "what all items do we have in", "what all have i got in",
+    "what all have we got in", "what all is kept in", "what all is available in",
+    "what i have in", "what we have in", "what have i got in",
 )  # fmt: skip
 FIND_OPENERS = (
     "where is", "where's", "where are", "where did i keep", "where did i put",
