@@ -191,6 +191,13 @@ curl -s -o /dev/null -w 'parse closed: %{http_code}\n' -X POST -d '{}' https://h
 
 **The 400 is the success signal.** The tunnel reached the service and the token was accepted, then Amazon signature verification rejected the unsigned body.
 
+**A 422 on the third line means `/parse` is on the internet.** The request reached Home Box, which accepted the token and rejected the empty body, so the `path` rule isn't in effect. Close it before going on. Use the real token for this check, as above: with a wrong one, Home Box answers 404 itself, which looks the same as Cloudflare's 404. Two usual causes:
+
+- **The tunnel is managed from the Cloudflare dashboard.** `docker inspect <cloudflared> --format '{{json .Config.Cmd}}'` shows `--token`, or the container has a `TUNNEL_TOKEN` variable. A dashboard-managed tunnel ignores any `config.yml`, and its hostnames are added in the dashboard, not with `tunnel route dns`. Go to Zero Trust → Networks → Tunnels → the tunnel → Configure → Public Hostname, edit this skill's hostname, and set **Path** to `^/alexa/[A-Za-z0-9_-]+$`. It applies without a restart.
+- **The rule in `config.yml` lost its `path` line**, or another rule above it matches the same hostname without one (a second entry, or a `*.<domain>` wildcard). Fix it and restart cloudflared.
+
+Re-run the three checks until they read 404, 400, 404.
+
 ## 11. On the Devices
 
 Say *"Alexa, open home box"*. It should answer *"Home Box here. What did you put away, use up, or want to find?"* Then go through this list:
