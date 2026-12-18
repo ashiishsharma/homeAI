@@ -13,16 +13,16 @@ You:   That's all.
 Alexa: Saved 2 items. Bye.
 ```
 
-It does four things:
+It does four things, however they're worded:
 
-- adding ("I bought …", "I put … in …");
+- adding ("I bought …", "kept two packets of milk in fridge");
 - using up ("I finished the milk", "I used two eggs");
-- listing a place ("what's in the fridge");
-- finding ("where is the drill", "how much rice is left").
+- listing a place ("what's in the fridge", "what all I have in my kitchen");
+- finding ("where is the drill", "do we have any atta left").
 
-Everything saved is read back. "Undo that" takes back the last sentence. Items that run out stay in Homebox at quantity 0, so Home Box AI integration can say where they were.
+One sentence can ask for more than one ("I finished the milk and bought two new packets"). Everything saved is read back. "Undo that" takes back the last sentence, all of it. Items that run out stay in Homebox at quantity 0, so Home Box AI integration can say where they were.
 
-**Add and use-up sentences are read by a language model**, through the FreeLLMAPI on the M1 Pro. By default that's a local Ollama model, but `LLM_MODEL` can name any engine FreeLLMAPI offers, including cloud ones, and FreeLLMAPI may fall back to one. Listing, finding and undo never touch the model, so they keep working when it's down.
+**Everything said is read by a language model**, except a few control words (stop, continue, yes, no, undo, that's all, help), through the FreeLLMAPI on the M1 Pro. The model is told what was just asked, so a free-worded answer ("in the fridge I think") works too. By default that's a local Ollama model, but `LLM_MODEL` can name any engine FreeLLMAPI offers, including cloud ones, and FreeLLMAPI may fall back to one. The inventory rules themselves (duplicates, units, places, questions, undo) are code, and Homebox is only ever written by the api.
 
 ## How It Runs
 
@@ -43,22 +43,28 @@ Then paste `alexa/interaction-model.json` into the Alexa console and **Build Mod
 
 ## Testing the Pipeline From the LAN
 
-`POST /parse/<ENDPOINT_TOKEN>` sends a sentence through the same queue and worker and returns the structured items, which engine read it, and how long it took. It **never writes to Homebox**.
+`POST /parse/<ENDPOINT_TOKEN>` sends a sentence through the same queue and worker and returns the reading the model made of it, which engine read it, and how long it took. `asked` is optional: what the assistant had just asked, as a turn would send it. It **never writes to Homebox**.
 
 ```bash
 curl -s http://<gl752vw-lan-address>:8082/parse/<ENDPOINT_TOKEN> \
   -H 'Content-Type: application/json' \
-  -d '{"utterance": "I used two eggs", "kind": "remove"}'
+  -d '{"utterance": "I finished the milk and bought two new packets", "asked": "Anything else?"}'
 ```
 
 | Status | Body |
 |---|---|
-| 200 | `{"ok", "items", "routed_via", "reason", "model_seconds", "seconds"}` |
-| 422 | `utterance` missing or empty, or an unknown `kind` (`add`, `remove`, `remove_all`) |
+| 200 | `{"ok", "reading", "routed_via", "reason", "model_seconds", "seconds"}`, where `reading` is `{"answer", "places", "requests"}` |
+| 422 | `utterance` missing or empty, or `asked` not a string |
 | 504 | `{"detail": "timed out waiting for the model"}`, after `LAN_WAIT_S` |
 | 404 | wrong or missing token |
 
 To compare engines, change `LLM_MODEL` in `.env`, run `docker compose up -d`, and send the same sentence again.
+
+**The wording check** runs the sample sentences in `deploy/wording.txt` through `/parse` and reports any the model reads differently from what's expected. Run it after any model or prompt change:
+
+```bash
+docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
+```
 
 ## Development
 

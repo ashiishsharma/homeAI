@@ -6,9 +6,9 @@ Ignore `.idea/` and its contents entirely.
 
 ## What This Is
 
-**Home Box AI integration**, an Alexa skill invoked as **"home box"**: a voice-run household inventory. You tell it what you put away and what you used up, and ask what's in a place or where something is. The records live in Homebox (`../homebox/`), a self-hosted inventory app, so they can also be browsed and fixed in its web UI. The design is `../docs/superpowers/specs/2026-12-12-home-box-design.md`.
+**Home Box AI integration**, an Alexa skill invoked as **"home box"**: a voice-run household inventory. You tell it what you put away and what you used up, and ask what's in a place or where something is. The records live in Homebox (`../homebox/`), a self-hosted inventory app, so they can also be browsed and fixed in its web UI. The design is `../docs/superpowers/specs/2026-12-12-home-box-design.md`, amended by `../docs/superpowers/specs/2026-12-18-home-box-free-wording-design.md` (free wording), which wins where they disagree.
 
-Alexa does speech-to-text and text-to-speech. **A language model reads add and use-up sentences** and turns them into structured items. It's reached through the M1 Pro's FreeLLMAPI. That's the local Ollama model by default, but any FreeLLMAPI engine can be chosen, including cloud ones, and FreeLLMAPI may fall back to one. Listing, finding and undo never touch the model.
+Alexa does speech-to-text and text-to-speech. **A language model reads everything said, except a few control words**, with what was just asked, and turns it into a *reading*: the answer to a waiting question, a place per item, and the requests made (add, use, list, find, undo, done, help, other). It's reached through the M1 Pro's FreeLLMAPI. That's the local Ollama model by default, but any FreeLLMAPI engine can be chosen, including cloud ones, and FreeLLMAPI may fall back to one. The control words (stop, continue, yes, no, undo, that's all, help) never touch the model; listing and finding now do.
 
 It shares nothing with `../llm/` or `../advanced-home-ai/`. A few files were **copied** from advanced-home-ai once and are owned here now: `deadline.py`, `progressive.py`, and parts of `jobs.py`, `worker.py`, `llm_client.py`, `skill.py` and `main.py`. Never import across projects.
 
@@ -48,8 +48,8 @@ Two processes run the same package from opposite ends of Redis. Most modules bel
 **Request side (`api`).** It's bound by Alexa's ~8 s limit, never talks to the model, and is the only thing that talks to Homebox.
 
 - `main.py`: the routes and the two gates.
-- `skill.py`: the intent handlers and the cross-turn state machine.
-- `openers.py`: sorts a free-text sentence by its opening words.
+- `skill.py`: the intent handlers and the cross-turn state machine. It acts on each reading: answers the waiting question, then runs the requests in order.
+- `openers.py`: the control words, matched exactly against the whole utterance (`openers.control`). Everything else goes to the model.
 - `engine.py`: **all the inventory rules**: defaults, unit conversion, duplicates, which question to ask, what to write, find, list and undo.
 - `matching.py`: item and place matching.
 - `homebox.py`: the Homebox client.
@@ -59,17 +59,19 @@ Two processes run the same package from opposite ends of Redis. Most modules bel
 **Worker side.** It has no time pressure and **never calls Homebox**.
 
 - `worker.py`: the drain loop.
-- `parsing.py`: the prompt, the JSON schema and reply validation.
+- `parsing.py`: the reading: the prompt, the JSON schema (`answer`, `places`, `requests`) and reply validation.
 - `llm_client.py`: one non-streaming FreeLLMAPI call.
 - `deadline.py`: the `JOB_BUDGET_S` backstop.
 
 **Shared:** `jobs.py` is the Redis boundary, and `config.py` holds the single cached `Settings`.
 
-The job carries the household's place names, so the prompt can map "fridge" to "Refrigerator" without the worker touching Homebox. That keeps every rule in one place, the api.
+**Neither:** `wording.py` is the wording check, a command run by hand inside the api container. It sends `deploy/wording.txt`'s sample sentences through `/parse` and compares the intents the model read. Run it after any model or prompt change (`deploy/DEPLOY.md`).
+
+The job carries the sentence, what was just asked, and the household's place and item names, so the prompt can map "fridge" to "Refrigerator" and "dahi" to "Curd" without the worker touching Homebox. That keeps every rule in one place, the api.
 
 ## The Inventory Rules (`engine.py`)
 
-- **A sentence is resolved completely before anything is written.** Every place is matched or asked about, every duplicate found, and every unit clash settled. Only then are its items saved, together, and read back. So a sentence abandoned halfway through its questions saves nothing, and one read-back and one undo record cover it whole. Keep this property; it's what makes undo and "your last one wasn't saved" honest.
+- **A request is resolved completely before anything is written.** Every place is matched or asked about, every duplicate found, and every unit clash settled. Only then are its items saved, together, and read back. So a request abandoned halfway through its questions saves nothing. A sentence can hold several requests ("I finished the milk and bought two new packets"); they run in order, and one undo record covers the whole sentence. Keep this property; it's what makes undo and "your last one wasn't saved" honest.
 - **No duplicates.** Adding an item that already exists in that place raises its quantity. The same name in a different place is a separate item.
 - **Units** are canonicalised ("kilo" → `kg`). Grams ↔ kilos and ml ↔ litres convert. No unit said means the stored unit. Anything else is a clash, and the user is asked "How many packets is a litre?".
 - **Removing.** `all` sets the quantity to 0. A stated amount subtracts, never below 0, and the read-back says so. No amount: a counted item loses 1, and a weighed or measured item gets "How much … did you use?".
@@ -94,19 +96,22 @@ Three dependencies are **deliberately not in compose**:
 
 Alexa fails an invocation if the endpoint doesn't answer within about **8 seconds**, and a model, especially a cloud one under test, can be slower than that. So **model work is never on the request path**:
 
-1. The `api` matches the intent, pushes `{kind, sentence, places}` onto a Redis list, and waits up to `FIRST_WAIT_S` (5.5 s) for the result.
-2. The `worker` pops the job, calls FreeLLMAPI with a strict JSON schema, validates the reply against its own schema, and publishes the items.
-3. If the result lands inside the wait, the api applies the rules, writes to Homebox and reads back on the same turn. If not, it says *"Still working on that. Say continue when you're ready."* and keeps the session open. "Continue" then collects the result, waiting `FOLLOWUP_WAIT_S`.
+1. Unless the sentence is a control word, the `api` pushes `{sentence, asked, places, items}` onto a Redis list and waits up to `FIRST_WAIT_S` (5.5 s) for the result. Only if nothing has arrived after `PROGRESSIVE_AFTER_S` (1.5 s) does it say "One moment", so a fast model answers without it.
+2. The `worker` pops the job, calls FreeLLMAPI with a strict JSON schema, validates the reply against its own schema, and publishes the reading.
+3. If the result lands inside the wait, the api acts on it: it applies the rules, writes to Homebox and reads back on the same turn. If not, it says *"Still working on that. Say continue when you're ready."* and keeps the session open. "Continue" then collects the result, waiting `FOLLOWUP_WAIT_S`.
 
 **A slow answer costs an extra exchange, never a failed invocation.** `FIRST_WAIT_S` is a UX knob, not a correctness one.
 
 Things worth preserving:
 
-- **A new sentence never supersedes a pending one.** advanced-home-ai discards a pending question when a new one arrives, and losing a stale answer is harmless there. Here the pending job is something you bought, and discarding it would lose the item without telling you, which is an anti-goal. So a new add or use-up sentence while one is pending gets *"I'm still working on your last one. Say continue first."* (`BUSY`). Listing, finding and undo still answer straight away.
-- **Nothing that skips the model waits behind a job.** That covers listing, finding, undo, yes/no and the follow-up questions.
-- **Stopping never hides unsaved work.** "Stop", "that's all" or "no" while a job or a question is pending ends with *"Your last one wasn't saved."*
-- **Walking away is told next time.** When Alexa ends the session itself (nobody answered the reprompt) with a job or an add or use-up question pending, `SessionEndedHandler` leaves a note in Redis. The note is per Alexa user and lasts `UNSAVED_TTL_S`, a day (`JobStore.remember_unsaved`). The next launch takes it and says *"Your last one wasn't saved: …"*.
-  - **Within `RESULT_TTL_S`**, the launch asks the question again, or offers the job with *"Should I finish it?"*. The job is offered only if its result is waiting, or the session ended less than `JOB_BUDGET_S` ago.
+- **A new sentence never supersedes a pending one.** advanced-home-ai discards a pending question when a new one arrives, and losing a stale answer is harmless there. Here the pending job may be something you bought, and discarding it would lose the item without telling you, which is an anti-goal. So any sentence while one is pending, a find or a listing included, gets *"I'm still working on your last one. Say continue first."* (`BUSY`). Only the control words answer straight away.
+- **Only control words skip the model**: stop, cancel, exit, bye, never mind; continue, go on, carry on; yes and no; undo, undo that, that's wrong; that's all, done, nothing else; help. They're matched against the whole utterance, so "undo the milk" goes to the model.
+- **A question waiting for its answer is answered first.** The model is told what was asked, so "in the fridge I think" is an answer to "Where…?". A new add or use while a question waits gets *"Let's finish this first."*; a find or a listing is answered and the question asked again. Requests after the one that raised a question wait in `queued` and run once it's answered. An item restated in the answer ("put the two butter in the fridge") is the answer, not a new add.
+- **An answer or places with no question waiting are ignored**; only the requests count. A reading with nothing to do is *"Sorry, I didn't catch that."*
+- **Stopping never hides unsaved work.** "Stop", "that's all" or "no" while a job, a question or queued requests are pending ends with *"Your last one wasn't saved."* Stop, undo and "no" all drop the queued requests.
+- **Homebox failing partway through a sentence** keeps what earlier requests saved, read back and in the undo record, and says *"The rest wasn't saved."*
+- **Walking away is told next time.** When Alexa ends the session itself (nobody answered the reprompt) with a job or an add or use-up question pending, `SessionEndedHandler` leaves a note in Redis. The note is per Alexa user and lasts `UNSAVED_TTL_S`, a day (`JobStore.remember_unsaved`). The next launch takes it and says *"Your last one wasn't saved: …"*: the sentence, or, when part of it was already saved, the items still unsaved ("jam").
+  - **Within `RESULT_TTL_S`**, the launch asks the question again, with its queued requests, or offers the job with *"Should I finish it?"*. The job is offered only if its result is waiting, or the session ended less than `JOB_BUDGET_S` ago.
   - **Afterwards**, it says *"If you still want it, say it again."*
   - **"No" to that offer drops the job.** It's the only time a pending job is dropped, and it's flagged by `resumed`.
   - **One-shot invocations don't read the note.** This note is the only cross-turn state kept outside the session attributes.
@@ -127,18 +132,19 @@ The cross-turn state machine is these keys (`skill.py`):
 
 | Key | Meaning |
 |---|---|
-| `pending_job`, `pending_kind` | A parse job still on the queue, and whether it was `add`, `remove` or `remove_all`. |
-| `question` | A follow-up question waiting for its answer, serialised with the sentence's items so far. |
-| `awaiting` | What a sentence with no opening words means: `next_add` after an add, `next_remove` after a removal, `any` (a find) otherwise. |
+| `pending_job` | A job still on the queue: a sentence the model hasn't read yet. |
+| `question` | A follow-up question waiting for its answer, serialised with the request's items so far. |
+| `asked` | What the last listening turn asked (its reprompt), sent to the model with the next sentence. |
+| `queued` | The requests of a sentence waiting behind the question one of them raised. |
 | `last_place` | The last place saved to, for "same place". |
 | `saved_count` | For the goodbye: "Saved 3 items. Bye." |
 | `undo` | What the last sentence wrote: quantities to restore, items and places to delete. |
 | `said` | The words of the sentence being worked on, for the note left if the session ends before it's saved. |
 | `resumed` | The pending job came back from an earlier session, so "no" leaves it out instead of ending the session. |
 
-A new sentence starts a new `undo` record, and each answer to its questions adds to it. Jobs and results live in Redis with TTLs. A three-item question stays well under 4 KB (`test_session_attributes_stay_small`).
+A new sentence starts a new `undo` record at its first add or use, and every later request and each answer to its questions adds to it. Jobs and results live in Redis with TTLs. A three-item question with three requests queued behind it stays well under 4 KB (`test_session_attributes_stay_small_with_queued_requests`).
 
-**If Homebox fails during a turn, the session attributes are restored** to what they were, so the same answer works once it's back. The one exception is a parse result that was already collected, which can't be put back on the queue. That turn says *"I can't reach the inventory right now. Your last one wasn't saved."*
+**If Homebox fails during a turn, the session attributes are restored** to what they were, so the same answer works once it's back. A reading that was already collected can't be put back on the queue, so the state is restored to just after it was collected: a waiting question stays (and the answer can be said again), and otherwise an add or use says *"I can't reach the inventory right now. Your last one wasn't saved."* Once part of the sentence is written, nothing is restored, so it can't be saved twice.
 
 **Homebox failing partway through saving a sentence** is handled the same way. The engine takes back what that sentence had already written, newest first (`Engine._rollback`), so nothing was saved and the turn can be retried; a place created by "yes" is taken back too. If the take-back fails as well, which is likely when Homebox has gone away, the engine raises `PartlySaved` with what is still written. The skill makes that the undo record, drops any question, and says *"…only part of that was saved. Once it's back, say undo that, then say it again."* Undo is safe to retry: quantity writes set a value, and deleting something already gone (404) counts as done.
 
@@ -160,7 +166,7 @@ The image is pinned to a release tag in `../homebox/compose.yaml`, never `:lates
 
 The request is plain OpenAI chat completions with `response_format: json_schema` (strict), `temperature: 0` and `stream: false`. Not every engine honours the schema, so `parsing.py` validates the reply itself and strips a code fence first.
 
-The system prompt stays byte-identical between requests, apart from the sorted place list, so Ollama reuses its cached prefix. The model is told the household's place names, but every place is still checked against Homebox, and the model is never trusted to create anything. Ollama must keep the model loaded (`OLLAMA_KEEP_ALIVE=-1` on the M1), because a cold load takes longer than a turn.
+The system prompt stays byte-identical between requests, apart from the sorted place and item lists at its end, so Ollama reuses its cached prefix; what was asked and what was said go in the user message. The model is told the household's place and item names, so "fridge" reads as "Refrigerator" and "dahi" as "Curd", but every place and item is still checked against Homebox, and the model is never trusted to create anything. After any model or prompt change, run the wording check (`wording.py`). Ollama must keep the model loaded (`OLLAMA_KEEP_ALIVE=-1` on the M1), because a cold load takes longer than a turn.
 
 ## Security Posture
 
@@ -168,16 +174,16 @@ The system prompt stays byte-identical between requests, apart from the sorted p
 - Every Alexa request passes two gates, **cheapest first**. First the `ENDPOINT_TOKEN` path secret, compared with `secrets.compare_digest`, where a rejection is a **404** rather than a 401. Then Amazon's signature and timestamp verification (`WebserviceSkillHandler`) plus `SKILL_ID`. `VERIFY_REQUESTS=false` is for offline tests only. `tests/test_endpoint.py` pins all of this.
 - uvicorn runs with **`--no-access-log`**, because the access log would write the token to disk on every request. Rotate the token with `docker compose up -d`, **not `restart`**, which keeps the old environment.
 - `LLM_API_KEY`, `HOMEBOX_API_KEY` and `ENDPOINT_TOKEN` live only in the GL752VW's `.env`, which is gitignored.
-- When `LLM_MODEL` names a cloud engine, or FreeLLMAPI falls back to one, add and use-up sentences go to that provider. That's accepted, and the skill manifest says so.
+- When `LLM_MODEL` names a cloud engine, or FreeLLMAPI falls back to one, everything said to Home Box but the control words, and the household's place and item names, go to that provider. That's accepted, and the skill manifest says so.
 
 ## Alexa Interaction Model
 
 `alexa/interaction-model.json` must be pasted into the developer console. No code here deploys it. Its invocation name is **`home box`**.
 
-- **Every turn that waits for the user's next sentence elicits `AnswerIntent.text`** (`skill._listen`), so the reply is taken whole, however it's worded, and `openers.classify` sorts it. A bare `{text}` is allowed only as a **slot sample**. Every intent-level sample of a SearchQuery slot needs a carrier phrase, and a SearchQuery slot can't share an utterance with another slot.
-- **The carrier phrases are the opener lists in `openers.py`**, so a sentence means the same thing whether Alexa matched `AddIntent` or passed it through as an answer. `test_interaction_model.py` pins both directions, so change them together.
+- **Every turn that waits for the user's next sentence elicits `AnswerIntent.text`** (`skill._listen`), so the reply is taken whole, however it's worded, and goes to the model with what was asked (`asked`). A bare `{text}` is allowed only as a **slot sample**. Every intent-level sample of a SearchQuery slot needs a carrier phrase, and a SearchQuery slot can't share an utterance with another slot.
+- **The samples are frozen.** They serve only the one-shots ("Alexa, ask home box where the ghee is") and no longer have to match any code: inside a session every sentence arrives whole through the elicitation. A one-shot's sentence is rebuilt from a fixed opening and its slot (`skill.OPENINGS`: "I put away …", "I used …", "I finished …", "what's in …", "where is …") and goes to the model like any other. `test_interaction_model.py` checks the model's shape, not its wording.
 - Turns waiting for "continue" (`STILL_WORKING`, `BUSY`) do **not** elicit. Eliciting there would make "continue" a new sentence.
-- **While a question is pending, almost anything is its answer.** That includes text with an opener ("I put them in the fridge" answers "Where are you keeping…?"), whichever intent Alexa matched. Only stop, "that's all", undo, find, list, help and continue are honoured as themselves, and "no" drops the question (except for "Should I add it?").
+- **While a question is pending, the model decides what's its answer.** "I put them in the fridge" answers "Where are you keeping…?", whichever intent Alexa matched. The control words are honoured as themselves, and "no" (said, or read by the model as the answer) drops the question, except for "Should I add it?".
 - `ElicitSlot` is legal only because the model declares a **dialog model** for `AnswerIntent`, with `delegationStrategy: SKILL_RESPONSE`.
 
 **Build order matters:** paste the model and **Build Model** for every locale *before* Alexa can reach code that elicits. Otherwise Alexa rejects every response carrying the directive. A new intent ships by two routes: the handler with `docker compose up -d --build`, and the model only through the console.

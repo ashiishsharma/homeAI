@@ -1,5 +1,7 @@
 # Home Box AI integration: a voice-run household inventory on Homebox
 
+Amended by `2026-12-18-home-box-free-wording-design.md` (free wording): where they disagree, that one wins.
+
 Status: approved (2026-12-16). Stage 1 only. This plan file is the working copy, and the same text is posted at `homeAI/home-box-plan.md` and `docs/superpowers/specs/2026-12-12-home-box-design.md`. (The finished advanced-home-ai plan that used to be in this file is preserved in `homeAI/advanced-home-ai-plan.md`.)
 
 ## Why

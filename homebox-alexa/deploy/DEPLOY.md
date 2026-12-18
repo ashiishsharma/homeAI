@@ -96,7 +96,7 @@ docker compose exec api python -c \
 
 ## 7. Pipeline Smoke Test
 
-This proves the M1 answers a real extraction, with valid JSON, through FreeLLMAPI. It is not a timing gate; timing is measured later. It runs inside the worker container, so it uses the real prompt, schema and settings, and the same network path as the worker:
+This proves the M1 answers a real reading, with valid JSON, through FreeLLMAPI. It is not a timing gate; timing is measured later. It runs inside the worker container, so it uses the real prompt, schema and settings, and the same network path as the worker:
 
 ```bash
 docker compose exec -T worker python - <<'EOF'
@@ -106,9 +106,11 @@ from homebox_alexa.parsing import RESPONSE_FORMAT, build_messages, read_reply
 
 s = get_settings()
 sentence = "I bought two packets of milk and six eggs, both in the fridge"
+asked = "What did you put away, use up, or want to find?"
+places, items = ["Refrigerator", "Pantry", "Attic"], ["Milk", "Eggs", "Rice"]
 body = {
     "model": s.llm_model,
-    "messages": build_messages("add", sentence, ["Refrigerator", "Pantry", "Attic"]),
+    "messages": build_messages(sentence, asked, places, items),
     "response_format": RESPONSE_FORMAT,
     "temperature": 0,
     "stream": False,
@@ -124,16 +126,16 @@ try:
     content = r.json()["choices"][0]["message"]["content"]
 except (ValueError, KeyError, IndexError, TypeError):
     raise SystemExit(f"FAILED, FreeLLMAPI said: {r.text[:600]}")
-items = read_reply(content)
-if items is None:
+reading = read_reply(content)
+if reading is None:
     raise SystemExit(f"OFF-SCHEMA, the worker would reject this reply:\n{content[:600]}")
-print(json.dumps([i.model_dump() for i in items], indent=2))
+print(json.dumps(reading.model_dump(), indent=2))
 EOF
 ```
 
 Check that:
 
-- the status is 200 and two items are printed (milk 2 packets, eggs 6, both in "Refrigerator"). They're checked with the worker's own validator, so `OFF-SCHEMA` means the worker would answer *"I couldn't work that out"* with this model;
+- the status is 200 and a reading is printed with an empty `answer`, no `places`, and one `add` request holding two items (milk 2 packets, eggs 6, both in "Refrigerator"). It's checked with the worker's own validator, so `OFF-SCHEMA` means the worker would answer *"I couldn't work that out"* with this model;
 - `X-Routed-Via` names the M1's Ollama custom provider.
 
 Then repeat it once with a cloud model id, to prove switching is configuration only. Insert `-e LLM_MODEL=<a cloud id from /v1/models>` after `exec -T`. `X-Routed-Via` should now name that provider.
@@ -152,11 +154,26 @@ From the Mac or anything else on the LAN:
 ```bash
 curl -s http://<gl752vw-lan-address>:8082/parse/<ENDPOINT_TOKEN> \
   -H 'Content-Type: application/json' \
-  -d '{"utterance": "I bought two packets of milk and six eggs, both in the fridge"}'
-# {"ok": true, "items": [...], "routed_via": "...", "reason": "", "model_seconds": 2.4, "seconds": 2.5}
+  -d '{"utterance": "in the fridge I think", "asked": "Where are you keeping the butter?"}'
+# {"ok": true, "reading": {"answer": "Refrigerator", "places": [], "requests": []},
+#  "routed_via": "...", "reason": "", "model_seconds": 2.4, "seconds": 2.5}
 ```
 
-`kind` is optional: `"add"` (the default), `"remove"` or `"remove_all"`. It goes through the same queue and worker as Alexa, waits up to `LAN_WAIT_S`, and **never writes to Homebox**. To compare engines, change `LLM_MODEL` in `.env`, run `docker compose up -d`, and send the same sentence again. A 504 means the worker didn't finish within `LAN_WAIT_S`.
+`asked` is optional: what the assistant had just asked, as a turn sends it with the sentence. Leave it out for a sentence said out of the blue. It goes through the same queue and worker as Alexa, with the household's place and item names, waits up to `LAN_WAIT_S`, and **never writes to Homebox**. To compare engines, change `LLM_MODEL` in `.env`, run `docker compose up -d`, and send the same sentence again. A 504 means the worker didn't finish within `LAN_WAIT_S`.
+
+### Check the Wording
+
+`deploy/wording.txt` holds over fifty sample sentences, each with what it should be read as: Indian and American wording for every story, synonyms ("dahi"), an answer to each kind of question, two requests in one sentence, and things Home Box doesn't do. Run them all through the model:
+
+```bash
+docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
+# ok: what all I have in my kitchen
+# MISMATCH expected=answer got=add : put the two butter in the fridge
+# …
+# 53/54 as expected
+```
+
+It compares the intents read, not the items, so it doesn't depend on what's in the inventory, and it never writes to Homebox. It exits non-zero if any case was read differently. **Run it after any change of `LLM_MODEL` or of the prompt**, and add a line for any real sentence that was misread. A few mismatches on a small local model are worth reading, not necessarily fixing: the inventory rules still check every place and item, everything saved is read back, and "undo that" takes back the whole sentence.
 
 ## 9. Finish the Skill (Alexa console)
 
@@ -203,12 +220,15 @@ Re-run the three checks until they read 404, 400, 404.
 Say *"Alexa, open home box"*. It should answer *"Home Box here. What did you put away, use up, or want to find?"* Then go through this list:
 
 - [ ] The four stories on the Echo Dot, once with groceries and once with non-groceries (clothes in an almirah, a tool in the attic).
+- [ ] Each story again in your own words, the way you'd say it at home ("what all I have in my kitchen", "kept dahi in fridge").
 - [ ] Adding a two-item list.
 - [ ] "Same place".
 - [ ] An unknown place: answer yes once and no once.
+- [ ] A free-worded answer to each kind of question: "in the fridge I think" to *"Where…?"*, "the guest room one" to a which-one, "yes, add it" to *"Should I add it?"*, a number to *"How many packets is a litre?"*, "about two hundred grams" to *"How much…?"*.
+- [ ] Two requests in one sentence ("I finished the milk and bought two new packets"), then "undo that": both are taken back.
+- [ ] One of the one-shots, such as *"Alexa, ask home box where the drill is"*.
 - [ ] Using something up to zero, then finding it ("you're out").
 - [ ] Listing a place that has run-out items.
-- [ ] Turning off the M1 Pro, then confirming listing and finding still work.
 - [ ] One add while MediaCMS is transcoding.
 - [ ] One session with `LLM_MODEL` switched to a cloud engine, including a deferred answer collected with "continue".
 - [ ] From the GL752VW, `curl /parse/<token>` with the same sentence, against the local model and a cloud engine.
@@ -227,13 +247,14 @@ docker compose logs -f worker      # which engine read each sentence, and failur
 docker compose logs -f api         # Homebox problems
 docker compose up -d               # after changing .env
 docker compose up -d --build       # after pulling new code
+docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt   # after changing LLM_MODEL or the prompt
 ```
 
 After changing `.env`, run `up -d`, **not `restart`**. A container keeps the environment it was created with, so `restart` silently ignores `.env` changes. That includes rotating `ENDPOINT_TOKEN`: change it, run `docker compose up -d`, update the console endpoint, and confirm the **old** token now returns 404 through the tunnel.
 
 Worker log lines worth knowing:
 
-- **`job … parsed by <provider/model> in …s (N items)`**: normal. The provider names the engine that read the sentence.
+- **`job … read by <provider/model> in …s (N requests)`**: normal. The provider names the engine that read the sentence; an answer to a question has 0 requests.
 - **`job … failed: HTTP 401 …`**: `LLM_API_KEY` is wrong or was rotated in the M1's FreeLLMAPI.
 - **`job … failed: unreachable …`**: the M1 is off or asleep, its address changed, or FreeLLMAPI isn't running there.
 - **`job … failed: timeout`**: the model took longer than `JOB_BUDGET_S`. Usually Ollama loading the model cold; check `OLLAMA_KEEP_ALIVE=-1` on the M1.
@@ -243,7 +264,7 @@ Worker log lines worth knowing:
 
 **Every turn says "I can't reach the inventory right now".** Homebox is down, `HOMEBOX_API_KEY` expired or is wrong, or the ufw rule from step 5 no longer matches the subnet. The check at the end of step 6 tells which.
 
-**Adding says "I couldn't work that out just now", but finding and listing work.** That's the model side. Read the worker log line for that job (above).
+**Every sentence says "I couldn't work that out just now", but stop, undo and continue work.** That's the model side: everything but the control words goes through it. Read the worker log line for that job (above).
 
 **The greeting ends in "There was a problem with the requested skill's response".** The code is reachable before the interaction model's dialog model was built. Paste the model and **Build Model** for each locale.
 
@@ -251,4 +272,4 @@ Worker log lines worth knowing:
 
 **`queue unreachable` repeating while Redis is healthy.** A client-side socket timeout cutting the blocking read short. `JobStore` pins `socket_timeout=None` to prevent it; if it reappears after a dependency bump, check `docker compose exec worker python -c "from homebox_alexa.config import get_settings; from homebox_alexa.jobs import JobStore; print(JobStore(get_settings())._redis.connection_pool.make_connection().socket_timeout)"` prints `None`.
 
-**Nothing works after a power cut.** If the M1 has FileVault on, nothing runs there until someone logs in; see `../../mac-llm/README.md`. Listing and finding still work without it.
+**Nothing works after a power cut.** If the M1 has FileVault on, nothing runs there until someone logs in; see `../../mac-llm/README.md`. Without it, only the control words answer.
