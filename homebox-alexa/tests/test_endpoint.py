@@ -22,9 +22,24 @@ ENVELOPE = json.dumps(
     }
 )
 
+_MILK = {
+    "name": "milk",
+    "quantity": 2,
+    "unit": "packet",
+    "place": "Refrigerator",
+    "category": "Groceries",
+    "all": False,
+}
 RESULT = {
     "ok": True,
-    "items": [{"name": "milk", "quantity": 2, "unit": "packet", "place": "fridge"}],
+    "reading": {
+        "answer": "",
+        "places": [],
+        "requests": [
+            {"intent": "use", "items": [{**_MILK, "quantity": None, "all": True}], "target": ""},
+            {"intent": "add", "items": [_MILK], "target": ""},
+        ],
+    },
     "routed_via": "m",
     "reason": "",
     "model_seconds": 1.2,
@@ -174,21 +189,32 @@ def test_parse_checks_the_token_before_the_body(build_main):
     assert module.store._redis.llen("homebox_alexa:jobs") == 0
 
 
-def test_parse_returns_items_engine_and_timing(build_main):
+def test_parse_returns_the_reading_engine_and_timing(build_main):
     module = build_main(fake_redis=True, ENDPOINT_TOKEN=TOKEN, LAN_WAIT_S="5")
     thread, seen = fake_worker(module.store, RESULT)
+    said = "I finished the milk and bought two new packets"
     with TestClient(module.app) as client:
         response = client.post(
-            f"/parse/{TOKEN}", json={"utterance": "I used two eggs", "kind": "remove"}
+            f"/parse/{TOKEN}", json={"utterance": said, "asked": "Anything else?"}
         )
     thread.join(5)
 
     assert response.status_code == 200
     body = response.json()
-    for key in ("ok", "items", "routed_via", "reason", "model_seconds"):
+    for key in ("ok", "reading", "routed_via", "reason", "model_seconds"):
         assert body[key] == RESULT[key]
+    assert "items" not in body
     assert isinstance(body["seconds"], float)
-    assert (seen[0].kind, seen[0].sentence) == ("remove", "I used two eggs")
+    assert (seen[0].sentence, seen[0].asked) == (said, "Anything else?")
+
+
+def test_parse_asks_nothing_unless_told(build_main):
+    module = build_main(fake_redis=True, ENDPOINT_TOKEN=TOKEN, LAN_WAIT_S="5")
+    thread, seen = fake_worker(module.store, RESULT)
+    with TestClient(module.app) as client:
+        client.post(f"/parse/{TOKEN}", json={"utterance": "I bought milk"})
+    thread.join(5)
+    assert seen[0].asked == ""
 
 
 def test_parse_never_writes_to_homebox(build_main):
@@ -200,15 +226,16 @@ def test_parse_never_writes_to_homebox(build_main):
     assert module.hb.writes == []
 
 
-def test_parse_sends_place_names(build_main):
+def test_parse_sends_place_and_item_names(build_main):
     module = build_main(fake_redis=True, ENDPOINT_TOKEN=TOKEN, LAN_WAIT_S="5")
     thread, seen = fake_worker(module.store, RESULT)
     with TestClient(module.app) as client:
         client.post(f"/parse/{TOKEN}", json={"utterance": "I bought milk"})
     thread.join(5)
-    assert seen[0].kind == "add"
     assert seen[0].places == sorted({p.name for p in module.hb.places()})
     assert "Refrigerator" in seen[0].places
+    assert seen[0].items == sorted({i.name for i in module.hb.items()})
+    assert "Rice" in seen[0].items
 
 
 def test_parse_works_with_homebox_down(build_main):
@@ -220,6 +247,7 @@ def test_parse_works_with_homebox_down(build_main):
     thread.join(5)
     assert response.status_code == 200
     assert seen[0].places == []
+    assert seen[0].items == []
 
 
 def test_parse_times_out_with_504(build_main):
@@ -233,9 +261,20 @@ def test_parse_times_out_with_504(build_main):
 
 
 def test_parse_validates_its_input(build_main):
-    module = build_main(fake_redis=True, ENDPOINT_TOKEN=TOKEN)
+    # A short wait, so input that wrongly gets through fails fast with a 504.
+    module = build_main(fake_redis=True, ENDPOINT_TOKEN=TOKEN, LAN_WAIT_S="0.5")
     with TestClient(module.app) as client:
         assert client.post(f"/parse/{TOKEN}", json={"utterance": ""}).status_code == 422
         assert client.post(f"/parse/{TOKEN}", json={}).status_code == 422
+        assert client.post(f"/parse/{TOKEN}", json={"utterance": "milk", "asked": 3}).status_code == 422
+
+
+def test_parse_ignores_an_unknown_field(build_main):
+    # A stage-1 caller still sending "kind" isn't turned away.
+    module = build_main(fake_redis=True, ENDPOINT_TOKEN=TOKEN, LAN_WAIT_S="5")
+    thread, seen = fake_worker(module.store, RESULT)
+    with TestClient(module.app) as client:
         response = client.post(f"/parse/{TOKEN}", json={"utterance": "milk", "kind": "eat"})
-        assert response.status_code == 422
+    thread.join(5)
+    assert response.status_code == 200
+    assert seen[0].sentence == "milk"

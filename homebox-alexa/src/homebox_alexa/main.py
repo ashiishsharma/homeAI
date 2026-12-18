@@ -1,7 +1,7 @@
 """API entrypoint. ``/alexa/{token}`` is the only thing the tunnel exposes.
 
-It never talks to the model: add and use-up sentences go on the queue for the
-worker, and everything else is answered here against Homebox.
+It never talks to the model: every sentence but a control word goes on the
+queue for the worker, and its reading is acted on here against Homebox.
 
 Alexa requests pass two independent checks, cheapest first:
 
@@ -17,7 +17,6 @@ import logging
 import secrets
 import time
 from contextlib import asynccontextmanager
-from typing import Literal
 
 from ask_sdk_webservice_support.verifier import VerificationException
 from ask_sdk_webservice_support.webservice_handler import WebserviceSkillHandler
@@ -126,32 +125,37 @@ async def alexa_with_token(token: str, request: Request) -> Response:
 #
 # The same queue and worker as the Alexa path, so engines can be compared
 # with curl: change LLM_MODEL, restart the worker, send the same sentence.
-# Token only (a LAN caller cannot produce an Amazon signature), a long wait,
-# and it never writes to Homebox.
+# It returns the reading the model made of it (``wording.py`` runs a set of
+# sentences through it). Token only (a LAN caller cannot produce an Amazon
+# signature), a long wait, and it never writes to Homebox.
 
 
 class ParseRequest(BaseModel):
     utterance: str = Field(min_length=1)
-    kind: Literal["add", "remove", "remove_all"] = "add"
+    # What the assistant last asked, as a turn would send it ("Where are you
+    # keeping the milk?"). Empty means nothing was asked.
+    asked: str = ""
 
 
-_RESULT_KEYS = ("ok", "items", "routed_via", "reason", "model_seconds")
+_RESULT_KEYS = ("ok", "reading", "routed_via", "reason", "model_seconds")
 
 
-def _place_names() -> list[str]:
+def _household_names() -> tuple[list[str], list[str]]:
+    """The place and item names the model is told, as a turn sends them."""
     try:
-        return sorted({place.name for place in hb.places()})
+        places = sorted({place.name for place in hb.places()})
+        items = sorted({item.name for item in hb.items()})
     except HomeboxUnavailable:
-        # The model can still read the sentence; it just can't map places.
-        log.warning("Homebox unreachable; parsing without place names")
-        return []
+        # The model can still read the sentence; it just can't map names.
+        log.warning("Homebox unreachable; parsing without place or item names")
+        return [], []
+    return places, items
 
 
 async def _parse(payload: ParseRequest) -> Response:
     started = time.monotonic()
-    places = await run_in_threadpool(_place_names)
-    # Interim until /parse returns the reading (plan task 5).
-    job_id = await run_in_threadpool(store.submit, payload.utterance, "", places, [])
+    places, items = await run_in_threadpool(_household_names)
+    job_id = await run_in_threadpool(store.submit, payload.utterance, payload.asked, places, items)
     result = await run_in_threadpool(store.collect, job_id, settings.lan_wait_s)
 
     if result is None:
