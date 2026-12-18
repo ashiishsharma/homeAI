@@ -6,6 +6,7 @@ from homebox_alexa.matching import (
     find_items,
     match_places,
     normalise,
+    place_names_for_model,
     place_phrase,
     place_words,
     same_name,
@@ -134,6 +135,22 @@ def test_a_place_is_said_as_words_however_its_name_is_written(store_name):
     assert place_phrase(by_id["store-almirah"], places) == "the store room almirah"
     assert place_phrase(by_id["store-attic"], places) == "the store room attic"
     assert place_phrase(by_id["open"], places) == "the open almirah"
+
+
+def test_the_model_is_told_each_name_and_each_shared_one_with_its_parents():
+    assert place_names_for_model(_named("StoreRoom")) == [
+        "Almirah",
+        "Attic",
+        "Bathroom",
+        "Bedroom",
+        "Bedroom Almirah",
+        "Kitchen",
+        "Kitchen Attic",
+        "Open Almirah",
+        "Store Room",
+        "Store Room Almirah",
+        "Store Room Attic",
+    ]
 
 
 @pytest.mark.parametrize("offered_store", ["the store room attic", "the storeroom attic"])

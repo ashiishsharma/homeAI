@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field, ValidationError
 from .config import get_settings
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .jobs import JobStore
+from .matching import place_names_for_model
 from .skill import build_skill
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -143,7 +144,7 @@ _RESULT_KEYS = ("ok", "reading", "routed_via", "reason", "model_seconds")
 def _household_names() -> tuple[list[str], list[str]]:
     """The place and item names the model is told, as a turn sends them."""
     try:
-        places = sorted({place.name for place in hb.places()})
+        places = place_names_for_model(hb.places())
         items = sorted({item.name for item in hb.items()})
     except HomeboxUnavailable:
         # The model can still read the sentence; it just can't map names.

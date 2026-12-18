@@ -57,7 +57,7 @@ from .engine import (
 )
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .jobs import JobStore
-from .matching import same_name
+from .matching import place_names_for_model, same_name
 from .parsing import INTENTS
 from .speech import clean, join
 
@@ -516,7 +516,7 @@ class _Turn:
 
     def submit(self, sentence: str):
         hb = self.engine.hb
-        places = sorted({place.name for place in hb.places()})
+        places = place_names_for_model(hb.places())
         items = sorted({item.name for item in hb.items()})
         asked = self.attrs.get(ASKED) or REPROMPT
         self.attrs[PENDING_JOB] = self.store.submit(sentence, asked, places, items)

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from fakes import household
 from homebox_alexa.config import get_settings
 from homebox_alexa.jobs import Job, JobStore
+from homebox_alexa.matching import place_names_for_model
 
 TOKEN = "s3cret-endpoint-token"
 
@@ -232,8 +233,9 @@ def test_parse_sends_place_and_item_names(build_main):
     with TestClient(module.app) as client:
         client.post(f"/parse/{TOKEN}", json={"utterance": "I bought milk"})
     thread.join(5)
-    assert seen[0].places == sorted({p.name for p in module.hb.places()})
+    assert seen[0].places == place_names_for_model(module.hb.places())
     assert "Refrigerator" in seen[0].places
+    assert "Guest room Almirah" in seen[0].places
     assert seen[0].items == sorted({i.name for i in module.hb.items()})
     assert "Rice" in seen[0].items
 

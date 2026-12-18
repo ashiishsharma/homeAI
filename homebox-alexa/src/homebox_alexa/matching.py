@@ -151,21 +151,21 @@ def phrase_keys(text: str) -> set[str]:
     return {_key(w) for w in words} | {_key(a + b) for a, b in itertools.pairwise(words)}
 
 
-def _spoken(name: str) -> str:
-    """A place's name as Alexa should say it: "StoreRoom" is "store room"."""
-    return _CAMEL.sub(" ", name).lower()
+def _as_words(name: str) -> str:
+    """A place's name as words: "StoreRoom" is "Store Room"."""
+    return _CAMEL.sub(" ", name)
 
 
-def place_phrase(place: Place, places: list[Place]) -> str:
-    """ "the refrigerator"; "the bedroom almirah" when the name is shared.
+def _told_apart(place: Place, places: list[Place]) -> list[str]:
+    """The place's name, after as many parents' names as it takes to tell it
+    from every other place of the same name, each as words.
 
-    Parents are added until no other place reads the same: two "Top shelf"
-    places in two "Almirah" places are "the bedroom almirah top shelf" and
-    "the guest room almirah top shelf". A camel-case name is said as words.
+    Two "Top shelf" places in two "Almirah" places are ["Bedroom",
+    "Almirah", "Top shelf"] and ["Guest room", "Almirah", "Top shelf"].
     """
     by_id = {p.id: p for p in places}
     key = _place_key(place.name)
-    words = [_spoken(place.name)]
+    words = [_as_words(place.name)]
     # Each other place with the same name, walked up in step with this one.
     rivals = [p for p in places if p.id != place.id and _place_key(p.name) == key]
     current = place
@@ -173,7 +173,7 @@ def place_phrase(place: Place, places: list[Place]) -> str:
         parent = by_id.get(current.parent_id) if current.parent_id else None
         if parent is None:
             break
-        words.insert(0, _spoken(parent.name))
+        words.insert(0, _as_words(parent.name))
         parent_key = _place_key(parent.name)
         rivals = [
             by_id[r.parent_id]
@@ -181,7 +181,23 @@ def place_phrase(place: Place, places: list[Place]) -> str:
             if r.parent_id in by_id and _place_key(by_id[r.parent_id].name) == parent_key
         ]
         current = parent
-    return "the " + " ".join(words)
+    return words
+
+
+def place_phrase(place: Place, places: list[Place]) -> str:
+    """ "the refrigerator"; "the bedroom almirah" when the name is shared;
+    "the store room" for "StoreRoom"."""
+    return "the " + " ".join(_told_apart(place, places)).lower()
+
+
+def place_names_for_model(places: list[Place]) -> list[str]:
+    """The place names the model is told: every name as words, and each
+    shared name also with the parents that tell it apart ("Store Room
+    Almirah"). The plain shared name stays, so "the almirah" alone can still
+    be read as the almirah, and asked about."""
+    names = {_as_words(p.name) for p in places}
+    names |= {" ".join(_told_apart(p, places)) for p in places}
+    return sorted(names)
 
 
 # Words a place answer can be wrapped in: "I put it in the loft".

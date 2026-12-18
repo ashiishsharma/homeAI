@@ -177,7 +177,7 @@ curl -s http://<gl752vw-lan-address>:8082/parse/<ENDPOINT_TOKEN> \
 
 ### Check the Wording
 
-`deploy/wording.txt` holds 54 sample sentences, each with what Alexa had just asked and what the sentence should be read as. They cover Indian and American wording for every story, synonyms ("dahi"), an answer to each kind of question, an answer with something more, two requests in one sentence, and things Home Box doesn't do. Run them all through the model:
+`deploy/wording.txt` holds 66 sample sentences, each with what Alexa had just asked and what the sentence should be read as. They cover Indian and American wording for every story, synonyms ("dahi"), an answer to each kind of question, an answer with something more, two requests in one sentence, and things Home Box doesn't do. The last twelve also say where the skill should end up, on nested and shared places. Run them all through the model:
 
 ```bash
 docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
@@ -186,12 +186,17 @@ docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
 # MISMATCH expected=answer got=nothing : same place
 #   read: {"answer": "", "places": [], "requests": []}
 # …
-# 48/54 as expected
+# MISMATCH expected=add@which got=add@bedroom almirah : I kept the blanket in the almirah
+#   read: {…}
+# …
+# 60/66 as expected
 ```
 
 How it scores:
 
-- Each line of `wording.txt` is `expected | asked | sentence`. Only the intents are compared, never the items or places, so a case stays true whatever is in the inventory. It goes through `/parse`, so it **never writes to Homebox**.
+- Each line of `wording.txt` is `expected | asked | sentence`. It goes through `/parse`, so it **never writes to Homebox**.
+- Most cases compare only the intents, never the items or places, so they stay true whatever is in the inventory.
+- **A place case** adds `@` and where the skill should end up: `add@store room almirah`, `list@store room`, or `add@which` when only a shared name ("the almirah") was said and the skill should ask which one. The check reads the household's places from Homebox (read only, and only when a case has `@`) and resolves the reading with the skill's own matcher. These twelve need their places in Homebox: Store Room › Almirah, Bedroom › Almirah, Kitchen › Open Almirah, an Attic in each of Store Room and Kitchen, and a Refrigerator, named in any case or spacing. If yours differ, edit the cases to your own places.
 - A reading is scored the way the skill acts on it:
   - `answer` counts only after a follow-up question: *"Where…?"*, a which-one, *"Should I add it?"*, a unit clash, *"How much…?"*;
   - after one of the four open questions (*"What did you put away, use up, or want to find?"*, *"What else did you buy?"*, *"What else did you use up?"*, *"Anything else?"*), an answer is ignored, as the skill ignores it;
@@ -199,7 +204,7 @@ How it scores:
 - Under each mismatch, `read:` is the whole reading, which is what a miss needs to be understood.
 - It exits non-zero if any case was read differently.
 
-**The baseline.** On `custom:qwen2.5:7b` it scores **48/54** (2026-12-18). These are the six known misses:
+**The baseline.** On `custom:qwen2.5:7b`, the 54 intent cases score **48/54** (2026-12-18). The twelve place cases are new and not yet measured: their first run sets their baseline. These are the six known misses:
 
 | Sentence | Asked | Read as | On the Echo |
 |---|---|---|---|
@@ -210,7 +215,7 @@ How it scores:
 | about two hundred grams | How much rice did you use? | a use of 200 g of rice | Handled: an amount that restates the item answers the question. |
 | all of it | How much rice did you use? | a use of all the rice | Handled, the same way. |
 
-Five of the six never reach your ears, because when the model reads no answer (or only restates the question's item), the skill tries the words themselves with the same rules stage 1 used. A run of 48 with exactly these six is the expected result. **Any other mismatch is new**: read its `read:` line.
+Five of the six never reach your ears, because when the model reads no answer (or only restates the question's item), the skill tries the words themselves with the same rules stage 1 used. Among the intent cases, exactly these six missing is the expected result. **Any other mismatch is new**: read its `read:` line.
 
 **Run it again after any change of `LLM_MODEL` or of the prompt**, and add a line for any real sentence that was misread (see "When a Turn Goes Wrong" below). Another engine will miss different lines. A few mismatches are worth reading, not necessarily fixing: the inventory rules still check every place and item, everything saved is read back, and "undo that" takes back the whole sentence.
 
