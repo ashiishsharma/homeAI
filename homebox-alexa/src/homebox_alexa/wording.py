@@ -97,8 +97,8 @@ def places_of(reading: dict, asked: str, places: list[Place], said: str = "") ->
     out = []
     if follow_up and (reading.get("answer") or reading.get("places")):
         placed = [p for p in reading.get("places") or [] if isinstance(p, dict)]
-        said = [str(p.get("place") or "") for p in placed] or [str(reading.get("answer") or "")]
-        out.append("+".join(place_of(text, places) for text in said))
+        given = [str(p.get("place") or "") for p in placed] or [str(reading.get("answer") or "")]
+        out.append("+".join(place_of(text, places) for text in given))
     for request in planned_requests(reading, asked, follow_up, said):
         if request["intent"] in ("add", "use"):
             each = [place_of(str(i.get("place") or ""), places) for i in request["items"]]

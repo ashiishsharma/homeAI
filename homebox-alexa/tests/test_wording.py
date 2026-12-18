@@ -190,6 +190,17 @@ def test_an_undo_with_no_undo_word_is_not_scored():
     ]
 
 
+def test_an_answer_with_an_undo_is_scored_by_what_was_said():
+    where = "Where are you keeping the saree?"
+    answer = {
+        "answer": "the fridge",
+        "places": [],
+        "requests": [{"intent": "undo", "items": [], "target": ""}],
+    }
+    assert places_of(answer, where, PLACES, "the fridge") == ["refrigerator"]
+    assert places_of(answer, where, PLACES, "the fridge, no wait, undo") == ["refrigerator", ""]
+
+
 TREE = [
     {
         "id": "store",
