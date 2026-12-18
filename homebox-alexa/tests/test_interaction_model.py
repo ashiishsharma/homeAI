@@ -11,9 +11,6 @@ import json
 import re
 from pathlib import Path
 
-import pytest
-
-from homebox_alexa import openers
 from homebox_alexa.skill import (
     ADD_INTENT,
     ANSWER_INTENT,
@@ -34,14 +31,15 @@ MODEL = json.loads(MODEL_PATH.read_text())["interactionModel"]
 INTENTS = MODEL["languageModel"]["intents"]
 SLOT = re.compile(r"\{(\w+)\}")
 
-# The intents opened by carrier phrases, the slot each one carries, and what
-# the classifier must make of the same words heard as free text.
+# The intents opened by carrier phrases (today's one-shots), and the slot each
+# one carries. Their samples are frozen: the skill rebuilds the sentence from
+# the intent and the slot, and the model reads it like any other.
 CARRIER_INTENTS = {
-    ADD_INTENT: (TEXT_SLOT, openers.ADD),
-    USE_INTENT: (TEXT_SLOT, openers.REMOVE),
-    USE_UP_INTENT: (TEXT_SLOT, openers.REMOVE_ALL),
-    LIST_INTENT: (PLACE_SLOT, openers.LIST),
-    FIND_INTENT: (ITEM_SLOT, openers.FIND),
+    ADD_INTENT: TEXT_SLOT,
+    USE_INTENT: TEXT_SLOT,
+    USE_UP_INTENT: TEXT_SLOT,
+    LIST_INTENT: PLACE_SLOT,
+    FIND_INTENT: ITEM_SLOT,
 }
 
 
@@ -121,36 +119,11 @@ def test_code_and_model_agree():
     for name in (UNDO_INTENT, CONTINUE_INTENT):
         assert name in names
 
-    for name, (slot_name, _) in CARRIER_INTENTS.items():
+    for name, slot_name in CARRIER_INTENTS.items():
         slots = _by_name(INTENTS, name)["slots"]
         assert [slot["name"] for slot in slots] == [slot_name], name
         for sample in _by_name(INTENTS, name)["samples"]:
             assert SLOT.findall(sample) == [slot_name], (name, sample)
-
-
-@pytest.mark.parametrize("name", sorted(CARRIER_INTENTS))
-def test_model_carriers_match_the_classifier(name):
-    """A sentence means the same thing whether Alexa matched an intent or
-    passed it through as an answer."""
-    slot_name, kind = CARRIER_INTENTS[name]
-    for sample in _by_name(INTENTS, name)["samples"]:
-        heard = sample.replace("{" + slot_name + "}", "milk")
-        assert openers.classify(heard)[0] == kind, (name, sample)
-
-
-def test_every_opener_is_a_carrier():
-    def carriers(name: str) -> set[str]:
-        slot_name, _ = CARRIER_INTENTS[name]
-        token = "{" + slot_name + "}"
-        return {s.replace(token, "").strip() for s in _by_name(INTENTS, name)["samples"]}
-
-    assert set(openers.ADD_OPENERS) <= carriers(ADD_INTENT)
-    assert set(openers.REMOVE_OPENERS) <= carriers(USE_INTENT)
-    assert set(openers.REMOVE_ALL_OPENERS) | set(openers.REMOVE_ALL_SUFFIXES) <= carriers(
-        USE_UP_INTENT
-    )
-    assert set(openers.LIST_OPENERS) <= carriers(LIST_INTENT)
-    assert set(openers.FIND_OPENERS) <= carriers(FIND_INTENT)
 
 
 def test_every_example_phrase_is_a_sample():

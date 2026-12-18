@@ -544,6 +544,31 @@ class Engine:
 
         return _ask(q)
 
+    def answer_places(
+        self, question: Question, placed: list[tuple[str, str]], last_place_id: str | None
+    ) -> Outcome:
+        """A where-question answered with a place per item.
+
+        "Milk in the fridge, eggs in the pantry": each pair places the first
+        waiting item of that name. Anything left unplaced is asked about
+        again by resolution; if nothing matched, the question stands.
+        """
+        q = question
+        if q.type != WHERE:
+            return _ask(q)
+        matched = False
+        for spoken_name, spoken_place in placed:
+            if not spoken_place.strip():
+                continue
+            for p in q.items:
+                if not p.place_id and not p.place.strip() and same_name(p.name, spoken_name):
+                    p.place = spoken_place.strip()
+                    matched = True
+                    break
+        if not matched:
+            return _ask(q)
+        return self._continue(q, last_place_id)
+
     def _continue(self, q: Question, last_place_id: str | None) -> Outcome:
         """Pick up resolution where the question left it."""
         if q.kind == "remove":

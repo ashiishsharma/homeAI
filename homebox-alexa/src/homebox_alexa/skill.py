@@ -49,6 +49,9 @@ log = logging.getLogger(__name__)
 # The clock, for how old a note of something unsaved is.
 _now = time.time
 
+# Interim until the routing is rewritten (plan task 3).
+_ADD, _REMOVE, _REMOVE_ALL, _LIST, _FIND = "add", "remove", "remove_all", "list", "find"
+
 # Spoken lines fixed by the spec.
 WELCOME = "Home Box here. What did you put away, use up, or want to find?"
 STILL_WORKING = "Still working on that. Say continue when you're ready."
@@ -230,11 +233,11 @@ class _Turn:
     def dispatch(self, name: str):
         text = _slot_value(self.hi, TEXT_SLOT)
         if name == ADD_INTENT:
-            return self.sentence(openers.ADD, text)
+            return self.sentence(_ADD, text)
         if name == USE_INTENT:
-            return self.sentence(openers.REMOVE, text, f"I used {text}")
+            return self.sentence(_REMOVE, text, f"I used {text}")
         if name == USE_UP_INTENT:
-            return self.sentence(openers.REMOVE_ALL, text, f"I finished {text}")
+            return self.sentence(_REMOVE_ALL, text, f"I finished {text}")
         if name == LIST_INTENT:
             return self.list_place(_slot_value(self.hi, PLACE_SLOT))
         if name == FIND_INTENT:
@@ -258,16 +261,16 @@ class _Turn:
     def free_text(self, text: str | None):
         if not text:
             return self.unclear()
-        kind, payload = openers.classify(text)
+        kind, payload = (openers.control(text) or "none", "")
         q = self.question
         if q is not None:
             return self.during_question(q, kind, payload, text)
 
-        if kind in (openers.ADD, openers.REMOVE, openers.REMOVE_ALL):
+        if kind in (_ADD, _REMOVE, _REMOVE_ALL):
             return self.sentence(kind, payload)
-        if kind == openers.LIST:
+        if kind == _LIST:
             return self.list_place(payload)
-        if kind == openers.FIND:
+        if kind == _FIND:
             return self.find(payload)
         if kind == openers.UNDO:
             return self.undo()
@@ -286,9 +289,9 @@ class _Turn:
         # asked ("What else did you buy?" -> "a kilo of rice").
         awaiting = self.attrs.get(AWAITING)
         if awaiting == "next_add":
-            return self.sentence(openers.ADD, text)
+            return self.sentence(_ADD, text)
         if awaiting == "next_remove":
-            return self.sentence(openers.REMOVE, text)
+            return self.sentence(_REMOVE, text)
         return self.find(text)
 
     def during_question(self, q: Question, kind: str, payload: str, text: str):
@@ -301,9 +304,9 @@ class _Turn:
             return self.goodbye()
         if kind == openers.UNDO:
             return self.undo()
-        if kind == openers.FIND:
+        if kind == _FIND:
             return self.find(payload)
-        if kind == openers.LIST:
+        if kind == _LIST:
             return self.list_place(payload)
         if kind == openers.CONTINUE:
             return self.listen(q.prompt)
@@ -355,7 +358,7 @@ class _Turn:
             # open, so "continue" picks it up.
             return self.wait(STILL_WORKING)
 
-        kind = self.attrs.get(PENDING_KIND) or openers.ADD
+        kind = self.attrs.get(PENDING_KIND) or _ADD
         self.attrs[PENDING_JOB] = None
         self.attrs[PENDING_KIND] = None
         self.attrs[RESUMED] = False
@@ -373,10 +376,10 @@ class _Turn:
             return self.listen(NO_ITEMS)
 
         try:
-            if kind == openers.ADD:
+            if kind == _ADD:
                 outcome = self.engine.add(items, self.attrs.get(LAST_PLACE))
             else:
-                if kind == openers.REMOVE_ALL:
+                if kind == _REMOVE_ALL:
                     for p in items:
                         p.all = True
                 outcome = self.engine.remove(items)
@@ -388,7 +391,7 @@ class _Turn:
             # The result is off the queue now, so the sentence is gone: say so.
             log.warning("Homebox unreachable applying job %s", job_id, exc_info=True)
             return self.listen(f"{UNREACHABLE} {NOT_SAVED}")
-        return self.apply(outcome, "add" if kind == openers.ADD else "remove", fresh=True)
+        return self.apply(outcome, "add" if kind == _ADD else "remove", fresh=True)
 
     def answer(self, q: Question, text: str):
         outcome = self.engine.answer(q, text, self.attrs.get(LAST_PLACE))
@@ -558,7 +561,7 @@ def _resume(handler_input: HandlerInput, settings: Settings, store: JobStore, no
             attributes.update(
                 {
                     PENDING_JOB: job,
-                    PENDING_KIND: note.get("kind") or openers.ADD,
+                    PENDING_KIND: note.get("kind") or _ADD,
                     SAID: said,
                     LAST_PLACE: note.get("last_place"),
                     RESUMED: True,

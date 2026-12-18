@@ -300,6 +300,41 @@ def test_unknown_place_named_with_filler_is_asked_and_created_by_its_name(hb, an
     assert [p.name for p in hb.place_list][-1] == "Loft"
 
 
+def test_answer_places_puts_each_item_in_its_own_place(hb):
+    engine = Engine(hb)
+    q = engine.add([item("milk", 1, "packet"), item("eggs", 6)], None).question
+    assert q.type == WHERE
+
+    out = engine.answer_places(q, [("milk", "fridge"), ("eggs", "pantry")], None)
+
+    assert out.question is None
+    assert hb.item_named("milk", "fridge").quantity == 3
+    assert hb.item_named("eggs", "pantry").quantity == 6
+    assert hb.item_named("eggs", "fridge").quantity == 6
+    assert "Saved" in out.speech
+
+
+def test_answer_places_asks_again_for_an_item_left_out(hb):
+    engine = Engine(hb)
+    q = engine.add([item("butter", 1), item("jam", 1, "jar")], None).question
+
+    out = engine.answer_places(q, [("butter", "fridge")], None)
+
+    assert out.question.type == WHERE
+    assert out.question.prompt == "Where are you keeping the jam?"
+    assert hb.writes == []
+
+
+def test_answer_places_with_no_matching_item_asks_the_same_question(hb):
+    engine = Engine(hb)
+    q = engine.add([item("butter", 1)], None).question
+
+    out = engine.answer_places(q, [("ghee", "fridge")], None)
+
+    assert out.question.prompt == q.prompt
+    assert hb.writes == []
+
+
 def test_same_new_item_twice_in_one_sentence_is_saved_once(hb):
     out = Engine(hb).add([item("bread", 1, place="kitchen rack"), item("bread", 2, place="kitchen rack")], None)
 
