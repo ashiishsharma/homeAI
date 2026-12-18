@@ -4,6 +4,20 @@ A start-to-finish runbook for the GL752VW. Everything below runs **on the GL752V
 
 This stack runs **beside** what's already on that machine (openHAB, MediaCMS and their own cloudflared tunnel) and shares nothing with them: its own compose project, network, Redis, port (8082), skill, endpoint token and tunnel hostname. Nothing here stops, edits or replaces anything that's already running.
 
+## At a Glance
+
+| Step | Where | What it proves |
+|---|---|---|
+| Before You Start | the M1, Homebox, the Alexa console | what this stack depends on exists |
+| 1–6 | the GL752VW | the stack runs and reaches Homebox |
+| 7 | the worker container | the M1 reads a sentence into valid JSON |
+| 8 | the LAN | `/parse` works, and the wording check matches its baseline |
+| 9 | the Alexa console | the interaction model is built and the endpoint is set |
+| 10 | the tunnel | only `/alexa/<token>` is reachable from outside |
+| 11 | the Echo Dot | every story, question and failure, as heard |
+
+After those come the sections for day-to-day use: Operating It, When a Turn Goes Wrong, Updating, Rolling Back, and Failure Modes That Look Like Something Else.
+
 ## Before You Start
 
 Four things have to exist first, and they come from different places:
@@ -163,17 +177,44 @@ curl -s http://<gl752vw-lan-address>:8082/parse/<ENDPOINT_TOKEN> \
 
 ### Check the Wording
 
-`deploy/wording.txt` holds over fifty sample sentences, each with what it should be read as: Indian and American wording for every story, synonyms ("dahi"), an answer to each kind of question, two requests in one sentence, and things Home Box doesn't do. Run them all through the model:
+`deploy/wording.txt` holds 54 sample sentences, each with what Alexa had just asked and what the sentence should be read as. They cover Indian and American wording for every story, synonyms ("dahi"), an answer to each kind of question, an answer with something more, two requests in one sentence, and things Home Box doesn't do. Run them all through the model:
 
 ```bash
 docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
-# ok: what all I have in my kitchen
-# MISMATCH expected=answer got=add : put the two butter in the fridge
+# ok: I bought two packets of milk and six eggs
 # …
-# 53/54 as expected
+# MISMATCH expected=answer got=nothing : same place
+#   read: {"answer": "", "places": [], "requests": []}
+# …
+# 48/54 as expected
 ```
 
-It compares the intents read, not the items, so it doesn't depend on what's in the inventory, and it never writes to Homebox. It exits non-zero if any case was read differently. **Run it after any change of `LLM_MODEL` or of the prompt**, and add a line for any real sentence that was misread. A few mismatches on a small local model are worth reading, not necessarily fixing: the inventory rules still check every place and item, everything saved is read back, and "undo that" takes back the whole sentence.
+How it scores:
+
+- Each line of `wording.txt` is `expected | asked | sentence`. Only the intents are compared, never the items or places, so a case stays true whatever is in the inventory. It goes through `/parse`, so it **never writes to Homebox**.
+- A reading is scored the way the skill acts on it:
+  - `answer` counts only after a follow-up question: *"Where…?"*, a which-one, *"Should I add it?"*, a unit clash, *"How much…?"*;
+  - after one of the four open questions (*"What did you put away, use up, or want to find?"*, *"What else did you buy?"*, *"What else did you use up?"*, *"Anything else?"*), an answer is ignored, as the skill ignores it;
+  - a place given for an item no request names counts as an add, or as a use after *"What else did you use up?"*, because that is what the skill does with it.
+- Under each mismatch, `read:` is the whole reading, which is what a miss needs to be understood.
+- It exits non-zero if any case was read differently.
+
+**The baseline.** On `custom:qwen2.5:7b` it scores **48/54** (2026-12-18). These are the six known misses:
+
+| Sentence | Asked | Read as | On the Echo |
+|---|---|---|---|
+| brought one kg atta, kept it in the kitchen rack | What did you put away…? | an add with no place, and a find for atta | **Heard.** One extra *"Where are you keeping the atta?"*. After "the kitchen rack" it saves the atta, then also says where it is. |
+| same place | Where are you keeping the butter? | nothing | Handled: the skill reads "same place" itself. |
+| no, don't add it | …Should I add it? | nothing | Handled: a reply that starts with "no" is a no. |
+| two | How many packets is a litre? | other | Handled: the number is read from the words. |
+| about two hundred grams | How much rice did you use? | a use of 200 g of rice | Handled: an amount that restates the item answers the question. |
+| all of it | How much rice did you use? | a use of all the rice | Handled, the same way. |
+
+Five of the six never reach your ears, because when the model reads no answer (or only restates the question's item), the skill tries the words themselves with the same rules stage 1 used. A run of 48 with exactly these six is the expected result. **Any other mismatch is new**: read its `read:` line.
+
+**Run it again after any change of `LLM_MODEL` or of the prompt**, and add a line for any real sentence that was misread (see "When a Turn Goes Wrong" below). Another engine will miss different lines. A few mismatches are worth reading, not necessarily fixing: the inventory rules still check every place and item, everything saved is read back, and "undo that" takes back the whole sentence.
+
+**Change the prompt one step at a time, and keep a step only if nothing that passed before now fails.** qwen2.5:7b is easily swayed by examples in its prompt. A longer prompt that named the open questions took it from 43 to 36. A single example of a place said in a second clause fixed the atta line but broke three others. Both were reverted.
 
 ## 9. Finish the Skill (Alexa console)
 
@@ -217,28 +258,481 @@ Re-run the three checks until they read 404, 400, 404.
 
 ## 11. On the Devices
 
-Say *"Alexa, open home box"*. It should answer *"Home Box here. What did you put away, use up, or want to find?"* Then go through this list:
+This is the walkthrough on the Echo Dot. Each part below has the conversation to have and what to check. Go through it once after the first deployment, and repeat the relevant parts after any change.
 
-- [ ] The four stories on the Echo Dot, once with groceries and once with non-groceries (clothes in an almirah, a tool in the attic).
-- [ ] Each story again in your own words, the way you'd say it at home ("what all I have in my kitchen", "kept dahi in fridge").
-- [ ] Adding a two-item list.
-- [ ] "Same place".
-- [ ] An unknown place: answer yes once and no once.
-- [ ] A free-worded answer to each kind of question: "in the fridge I think" to *"Where…?"*, "the guest room one" to a which-one, "yes, add it" to *"Should I add it?"*, a number to *"How many packets is a litre?"*, "about two hundred grams" to *"How much…?"*.
-- [ ] Two requests in one sentence ("I finished the milk and bought two new packets"), then "undo that": both are taken back.
-- [ ] One of the one-shots, such as *"Alexa, ask home box where the drill is"*.
-- [ ] Using something up to zero, then finding it ("you're out").
-- [ ] Listing a place that has run-out items.
+**Before you start:**
+
+- Step 10's three checks read **404, 400, 404**.
+- **The writes are real.** Every add and use changes your Homebox. "Undo that" takes back only the last sentence, so the clean-up list at the end of this step covers the rest.
+- **You can type instead of speaking.** The developer console's *Test* tab takes the same sentences: type `open home box`, then each line. It goes through the same interaction model and the same code, and its *Skill I/O* panel shows the request JSON, including the exact words Alexa passed on. Do 11.10 (walking away) on the Echo itself, because it depends on Alexa ending a session nobody answered.
+- **The replies below are the code's exact words for the sample household the tests use:**
+
+  | Place | What's in it |
+  |---|---|
+  | Kitchen › Refrigerator | Milk, 2 packets; Eggs, 6; Paneer, 0 (run out) |
+  | Kitchen › Pantry | Rice, 1 kg |
+  | Kitchen › Kitchen rack | nothing |
+  | Bedroom › Almirah | nothing |
+  | Guest room › Almirah | nothing |
+  | Attic | Drill, 1 |
+
+  Each part starts from that household as listed. Your places, items and numbers will differ, and so will any reply that depends on them. An item you don't have is *"I don't have any … recorded"*, and a place you don't have gets *"Should I add it?"*. Check the shape of each reply: what it asks, what it reads back, and what it saves. To hear them word for word, create this household in the web UI first, with the `Unit` field set to `packet` for milk and `kg` for rice, and delete it afterwards.
+- **"One moment."** comes first whenever the model takes more than 1.5 s (`PROGRESSIVE_AFTER_S`). If it takes more than 5.5 s (`FIRST_WAIT_S`), you hear *"Still working on that. Say continue when you're ready."* Say **continue** (11.9). That's the design working, not a failure.
+- **Every reply that waits for you ends in a question, or in "say continue".** If you say nothing, Alexa says its last line again once, then ends the session.
+- **If a reply is wrong,** note the exact sentence and what was said back, and follow "When a Turn Goes Wrong" below.
+
+### 11.1 Opening, Help and Closing
+
+```text
+You:   Alexa, open home box
+Alexa: Home Box here. What did you put away, use up, or want to find?
+You:   what can I say
+Alexa: Tell me what you put away, like: I bought two packets of milk, in the fridge.
+       Or what you used up, like: I finished the eggs. You can ask what's in a place,
+       or where something is. Say undo that to take back the last one, and stop when
+       you're done. What did you put away, use up, or want to find?
+You:   that's all
+Alexa: Okay. Bye.
+```
+
+- [ ] The greeting is Home Box's, not another skill's.
+- [ ] "help" and "what can I say to you" give the same help.
+- [ ] "stop", "cancel", "that's all", "nothing else" and "done" each end the session with *"Okay. Bye."* when nothing was saved.
+
+### 11.2 Putting Things Away
+
+An item already in that place raises its count; a new one is saved:
+
+```text
+You:   I bought two packets of milk, kept them in the fridge
+Alexa: Milk is now 4 packets, in the refrigerator. What else did you buy?
+You:   a jar of jam in the pantry
+Alexa: Saved 1 jar of jam, in the pantry. What else did you buy?
+You:   that's all
+Alexa: Saved 2 items. Bye.
+```
+
+No place said, then a place in your own words, then "same place":
+
+```text
+You:   I bought butter
+Alexa: Where are you keeping the butter?
+You:   in the fridge I think
+Alexa: Saved 1 butter, in the refrigerator. What else did you buy?
+You:   a jar of ghee
+Alexa: Where are you keeping the ghee?
+You:   same place
+Alexa: Saved 1 jar of ghee, in the refrigerator. What else did you buy?
+```
+
+Two items, one question, a place for each:
+
+```text
+You:   I bought two packets of bread and six bananas
+Alexa: Where are you keeping the bread and bananas?
+You:   bread on the kitchen rack, bananas in the fridge
+Alexa: Saved 2 packets of bread, in the kitchen rack. Saved 6 bananas, in the refrigerator.
+       What else did you buy?
+```
+
+A place that doesn't exist, answered yes once and no once:
+
+```text
+You:   I put the suitcase in the loft
+Alexa: I don't have a place called the loft. Should I add it?
+You:   yes
+Alexa: Saved 1 suitcase, in the loft. What else did you buy?
+You:   I put the old fan in the shed
+Alexa: I don't have a place called the shed. Should I add it?
+You:   no, don't add it
+Alexa: Where should the old fan go, then?
+You:   the attic
+Alexa: Saved 1 old fan, in the attic. What else did you buy?
+```
+
+A name two places share:
+
+```text
+You:   I kept my new saree in the almirah
+Alexa: The bedroom almirah or the guest room almirah?
+You:   the bedroom one
+Alexa: Saved 1 saree, in the bedroom almirah. What else did you buy?
+```
+
+Units, converted and clashing:
+
+```text
+You:   half a kilo of rice in the pantry
+Alexa: Rice is now 1.5 kilos, in the pantry. What else did you buy?
+You:   I bought a litre of milk for the fridge
+Alexa: You have milk in packets. How many packets is a litre?
+You:   two
+Alexa: Milk is now 4 packets, in the refrigerator. What else did you buy?
+```
+
+Not groceries, the same rules:
+
+```text
+You:   I've stored the two winter jackets in the attic
+Alexa: Saved 2 winter jackets, in the attic. What else did you buy?
+You:   kept the new screwdriver in the attic
+Alexa: Saved 1 screwdriver, in the attic. What else did you buy?
+```
+
+- [ ] In the web UI there is still one Milk in the Refrigerator, now 4, not a second Milk.
+- [ ] "Saved 2 items. Bye." counts what this session saved.
+- [ ] The loft exists in the web UI after the yes. No shed was created after the no.
+- [ ] New items carry a category tag the model chose (Groceries, Tools, Clothes, Jewellery, Household or Other). A wrong one is harmless: speech never uses it.
+- [ ] Each of these again in your own words, the way you'd say it at home: "kept dahi in fridge", "brought one kg atta, kept it in the kitchen rack". The atta line costs one extra *"Where…?"*; see step 8.
+
+### 11.3 Using Things Up
+
+```text
+You:   I finished the milk
+Alexa: There's no milk left. It was in the refrigerator. What else did you use up?
+You:   I used two eggs
+Alexa: You have 4 eggs left, in the refrigerator. What else did you use up?
+You:   I used ten eggs
+Alexa: You only had 4 eggs, so there's none left. It was in the refrigerator.
+       What else did you use up?
+You:   we're out of ghee
+Alexa: I don't have any ghee recorded. What else did you use up?
+You:   I gave away the old drill
+Alexa: There's no drill left. It was in the attic. What else did you use up?
+```
+
+No amount, for something stored by weight. Answer once with an amount and once with "all of it":
+
+```text
+You:   I used some rice
+Alexa: How much rice did you use?
+You:   about two hundred grams
+Alexa: You have 0.8 kilos of rice left, in the pantry. What else did you use up?
+You:   I used some more rice
+Alexa: How much rice did you use?
+You:   all of it
+Alexa: There's no rice left. It was in the pantry. What else did you use up?
+```
+
+With milk in both the refrigerator and the pantry:
+
+```text
+You:   I used a packet of milk
+Alexa: The milk in the refrigerator or the pantry?
+You:   the one in the pantry
+Alexa: There's no milk left. It was in the pantry. What else did you use up?
+```
+
+- [ ] A finished item stays in the web UI with quantity 0, in its place. It is not deleted or archived.
+- [ ] "I used some eggs", for a counted item, takes 1 without asking: *"You have 5 eggs left, in the refrigerator."*
+
+### 11.4 Listing a Place
+
+```text
+You:   what all I have in my kitchen
+Alexa: In the kitchen: 6 eggs, 2 packets of milk, and 1 kilo of rice. You've run out of paneer.
+       Anything else?
+You:   what's in the fridge
+Alexa: In the refrigerator: 6 eggs and 2 packets of milk. You've run out of paneer. Anything else?
+You:   what's in the almirah
+Alexa: The bedroom almirah or the guest room almirah?
+You:   the guest room one
+Alexa: There's nothing recorded in the guest room almirah. Anything else?
+```
+
+- [ ] A place's listing includes the places inside it: the kitchen covers the refrigerator and the pantry.
+- [ ] Run-out items are named separately.
+- [ ] A place with more than 12 items (`LIST_LIMIT`) names 12, then *"and N more"*.
+
+### 11.5 Finding
+
+```text
+You:   where is the drill
+Alexa: The drill is in the attic. Anything else?
+You:   do we have any paneer
+Alexa: There's no paneer left. It was in the refrigerator. Anything else?
+You:   how much rice is left
+Alexa: You have 1 kilo of rice, in the pantry. Anything else?
+You:   where did I keep my passport
+Alexa: I don't have any passport recorded. Anything else?
+```
+
+- [ ] "do we have any atta left", "is there any dahi" and "any idea where the screwdriver went" are finds too.
+
+### 11.6 Several Requests in One Sentence
+
+They run in order, and one "undo that" takes the whole sentence back:
+
+```text
+You:   I finished the milk and bought two new packets
+Alexa: There's no milk left. It was in the refrigerator. Milk is now 2 packets, in the refrigerator.
+       What else did you buy?
+You:   undo that
+Alexa: Undone. Milk is back to 2 packets. Anything else?
+```
+
+An add and a find together:
+
+```text
+You:   I kept the jam in the pantry, and where are the eggs
+Alexa: Saved 1 jam, in the pantry. You have 6 eggs, in the refrigerator. What else did you buy?
+```
+
+A question in the middle. What comes after the request that raised it waits, and runs once it's answered:
+
+```text
+You:   butter in the fridge, a jar of jam, and where's my drill
+Alexa: Saved 1 butter, in the refrigerator. Where are you keeping the jam?
+You:   the pantry
+Alexa: Saved 1 jar of jam, in the pantry. The drill is in the attic. What else did you buy?
+```
+
+### 11.7 While a Question Waits
+
+A find is answered and the question asked again. A new add has to wait, and help doesn't lose the question:
+
+```text
+You:   I bought butter
+Alexa: Where are you keeping the butter?
+You:   where is the drill
+Alexa: The drill is in the attic. Where are you keeping the butter?
+You:   oh and I got bread
+Alexa: Let's finish this first. Where are you keeping the butter?
+You:   help
+Alexa: Tell me what you put away, … Where are you keeping the butter?
+You:   no
+Alexa: Okay, I've left that out. What did you put away, use up, or want to find?
+```
+
+A "no" with something more. The butter is left out, and the bread still gets saved:
+
+```text
+You:   I bought butter
+Alexa: Where are you keeping the butter?
+You:   no, leave the butter, but I got bread for the rack
+Alexa: Okay, I've left that out. Saved 1 bread, in the kitchen rack. What else did you buy?
+```
+
+An answer with something more:
+
+```text
+You:   I bought butter
+Alexa: Where are you keeping the butter?
+You:   in the fridge, and I also got bread for the rack
+Alexa: Saved 1 butter, in the refrigerator. Saved 1 bread, in the kitchen rack. What else did you buy?
+```
+
+- [ ] "put the two butter in the fridge", as the answer, saves the butter once, not twice.
+
+### 11.8 Undo
+
+```text
+You:   undo that
+Alexa: There's nothing to undo. Anything else?
+You:   I bought butter and two jars of jam, both in the fridge
+Alexa: Saved 1 butter and 2 jars of jam, in the refrigerator. What else did you buy?
+You:   undo that
+Alexa: Undone. I've taken out the butter and jam. Anything else?
+```
+
+A place created by "yes" goes too. If the loft is still there from 11.2, delete it in the web UI first, or use another made-up place:
+
+```text
+You:   I put the suitcase in the loft
+Alexa: I don't have a place called the loft. Should I add it?
+You:   yes
+Alexa: Saved 1 suitcase, in the loft. What else did you buy?
+You:   that's wrong
+Alexa: Undone. I've taken out the suitcase. I've removed the place called the loft. Anything else?
+```
+
+After a use:
+
+```text
+You:   I used two eggs
+Alexa: You have 4 eggs left, in the refrigerator. What else did you use up?
+You:   undo
+Alexa: Undone. Eggs is back to 6. Anything else?
+```
+
+- [ ] In the web UI the butter, the jam, the suitcase and the loft are gone, and the eggs are back to 6.
+- [ ] Undo goes back one sentence only: a second "undo" right after says *"There's nothing to undo."*
+- [ ] "Undo", "undo that" and "that's wrong" are the control words. Wording like "forget that" or "that was wrong, take it back" goes through the model, which reads it as undo.
+
+### 11.9 A Slow Model
+
+To make every sentence slow on purpose, set `FIRST_WAIT_S=0.5` in `.env` and run `docker compose up -d` (not `restart`). Put it back to `5.5` and run `docker compose up -d` again when you're done with 11.9 and 11.10.
+
+```text
+You:   I bought butter, it's in the fridge
+Alexa: Still working on that. Say continue when you're ready.
+You:   where is the drill
+Alexa: I'm still working on your last one. Say continue first.
+You:   continue
+Alexa: Saved 1 butter, in the refrigerator. What else did you buy?
+You:   continue
+Alexa: There's nothing waiting. What did you put away, use up, or want to find?
+```
+
+While a question waits, a "yes" collects what you said, before it is ever read as a yes:
+
+```text
+You:   I put the suitcase in the loft
+Alexa: I don't have a place called the loft. Should I add it?
+You:   no, not the loft
+Alexa: Still working on that. Say continue when you're ready.
+You:   yes
+Alexa: Where should the suitcase go, then?
+```
+
+- [ ] A new sentence never replaces the pending one: the butter is saved after the find was refused.
+- [ ] "go on" and "carry on" work like "continue".
+
+### 11.10 Walking Away
+
+Do this on the Echo, with `FIRST_WAIT_S=0.5` still set from 11.9. Say an add, and when you hear *"Still working…"*, stay silent: Alexa asks once more, then the light ring goes off. Then, **within ten minutes**:
+
+```text
+You:   I bought butter, it's in the fridge
+Alexa: Still working on that. Say continue when you're ready.
+       (silence, until the Echo stops listening)
+You:   Alexa, open home box
+Alexa: Home Box here. Your last one wasn't saved: I bought butter, it's in the fridge.
+       Should I finish it?
+You:   yes
+Alexa: Saved 1 butter, in the refrigerator. What else did you buy?
+```
+
+The same again, answering "no":
+
+```text
+Alexa: Home Box here. Your last one wasn't saved: I bought butter, it's in the fridge.
+       Should I finish it?
+You:   no
+Alexa: Okay, I've left that out. What did you put away, use up, or want to find?
+```
+
+Walking away from a question brings the question back. With `FIRST_WAIT_S=0.5`, the question needs a "continue" first:
+
+```text
+You:   I bought butter
+Alexa: Still working on that. Say continue when you're ready.
+You:   continue
+Alexa: Where are you keeping the butter?
+       (silence, until the Echo stops listening)
+You:   Alexa, open home box
+Alexa: Home Box here. Your last one wasn't saved: I bought butter. Where are you keeping the butter?
+You:   the fridge
+Alexa: Saved 1 butter, in the refrigerator. What else did you buy?
+```
+
+The question once more, this time waiting **more than ten minutes** (`RESULT_TTL_S`) before opening it again:
+
+```text
+Alexa: Home Box here. Your last one wasn't saved: I bought butter. If you still want it, say it again.
+```
+
+- [ ] All four openings above. This also proves that Alexa's session-ended request carries the session attributes, which the tests can only assume. If it opens with the plain greeting instead, look for *"session ended with an unsaved sentence"* in `docker compose logs api`.
+- [ ] Only Alexa ending the session leaves this note, and it lasts a day. Saying "stop" tells you straight away instead (11.11). A one-shot ("Alexa, ask home box …") doesn't read the note.
+
+Now put `FIRST_WAIT_S` back to `5.5` and run `docker compose up -d`.
+
+### 11.11 Stopping With Something Unsaved
+
+```text
+You:   a jar of jam in the pantry
+Alexa: Saved 1 jar of jam, in the pantry. What else did you buy?
+You:   I bought butter
+Alexa: Where are you keeping the butter?
+You:   stop
+Alexa: Saved 1 item. Your last one wasn't saved. Bye.
+```
+
+- [ ] "that's all" in place of "stop" says the same. ("No" there answers the question instead: *"Okay, I've left that out."*, as in 11.7.)
+- [ ] With nothing unsaved, "no" to *"What else did you buy?"* ends with the count: *"Saved 1 item. Bye."*
+
+### 11.12 What It Doesn't Do
+
+```text
+You:   what's the weather today
+Alexa: Sorry, I can only keep track of what's stored in the house.
+       What did you put away, use up, or want to find?
+You:   I need milk
+Alexa: Sorry, I can only keep track of what's stored in the house.
+       What did you put away, use up, or want to find?
+```
+
+"I need milk" is a shopping list, which Home Box doesn't keep.
+
+### 11.13 One-Shots
+
+```text
+You:   Alexa, ask home box where the drill is
+Alexa: The drill is in the attic. Anything else?
+You:   Alexa, ask home box what's in the fridge
+Alexa: In the refrigerator: 6 eggs and 2 packets of milk. You've run out of paneer. Anything else?
+```
+
+- [ ] The session stays open after a one-shot answer, so a follow-up needs no "Alexa, ask home box".
+- [ ] "Alexa, ask home box I finished the eggs" and "Alexa, tell home box I put the rice in the pantry" work too.
+
+### 11.14 When Something Is Down
+
+**Homebox stopped.** On the GL752VW, run `cd ../homebox && docker compose stop`, then:
+
+```text
+You:   I bought butter, it's in the fridge
+Alexa: I can't reach the inventory right now.
+You:   where is the drill
+Alexa: I can't reach the inventory right now.
+You:   undo that
+Alexa: There's nothing to undo. Anything else?
+```
+
+Then `docker compose start && cd ../homebox-alexa`, and say the butter sentence again: it's saved.
+
+**The model failing.** Set `LLM_MODEL=custom:no-such-model` in `.env` and run `docker compose up -d`, then:
+
+```text
+You:   I bought butter
+Alexa: I couldn't work that out just now. Try again in a moment.
+You:   undo that
+Alexa: There's nothing to undo. Anything else?
+```
+
+`docker compose logs worker` shows `job … failed: HTTP 404 …`. Put `LLM_MODEL` back and run `docker compose up -d`.
+
+**The worker stopped.** Run `docker compose stop worker`, then:
+
+```text
+You:   I bought butter, it's in the fridge
+Alexa: Still working on that. Say continue when you're ready.
+You:   continue
+Alexa: Still working on that. Say continue when you're ready.
+You:   stop
+Alexa: Your last one wasn't saved. Bye.
+```
+
+Then `docker compose start worker`. A queued sentence never expires, so the worker reads this one when it starts. Nothing is written, because the worker never writes to Homebox and nobody collects the result, which expires after ten minutes.
+
+- [ ] In all three, the control words (stop, undo, continue) still answer.
+
+### 11.15 Alongside Everything Else
+
 - [ ] One add while MediaCMS is transcoding.
-- [ ] One session with `LLM_MODEL` switched to a cloud engine, including a deferred answer collected with "continue".
-- [ ] From the GL752VW, `curl /parse/<token>` with the same sentence, against the local model and a cloud engine.
-- [ ] "Undo that" right after a two-item add.
-- [ ] "Used some rice" for rice stored in kilos.
-- [ ] Walking away. Say an add, hear *"Still working on that…"*, say nothing until the Echo stops listening, then *"Alexa, open home box"* within ten minutes. It should start *"Your last one wasn't saved: …"* and ask *"Should I finish it?"*; yes saves it. Do the same once while it's asking *"Where are you keeping…?"*. This also proves Alexa's session-ended request carries the session attributes, which the tests can only assume. If it opens with the plain welcome instead, look for *"session ended with an unsaved sentence"* in `docker compose logs api`.
+- [ ] One session with `LLM_MODEL` switched to a cloud engine (any id from the M1's `GET /v1/models`), including a deferred answer collected with "continue". Use 11.9's `FIRST_WAIT_S` setting if the engine is too fast to defer. Run the wording check against it, then switch back.
+- [ ] From the Mac, step 8's `curl /parse/<token>` with the same sentence, against the local model and against a cloud engine. Compare `routed_via` and `seconds`.
+- [ ] The invocation names don't collide. Say *"Alexa, open home ai"*, *"Alexa, open advanced home ai"* and *"Alexa, open home box"* a few times each, and check that each greeting comes from its own skill.
 
-A sentence that takes longer than `FIRST_WAIT_S` (5.5 s) answers *"Still working on that. Say continue when you're ready."* Say **continue** to collect it. That's the design working, not a failure.
+### Clean Up After the Walkthrough
 
-**Check the invocation name doesn't collide** with the two other skills on the same Echo Dot. Say each invocation a few times and confirm each greeting.
+In Homebox's web UI:
+
+- delete the test items: the suitcase, old fan, saree, jackets, screwdriver, butter, jam, ghee, bread and bananas, or whatever you said instead;
+- set milk, eggs, rice and the drill back to their real quantities;
+- delete any place a "yes" created that you don't want, such as the loft.
+
+On the GL752VW, check that `.env` has `FIRST_WAIT_S=5.5` and your real `LLM_MODEL`, and run `docker compose up -d` if either changed.
 
 ## Operating It
 
@@ -260,11 +754,80 @@ Worker log lines worth knowing:
 - **`job … failed: timeout`**: the model took longer than `JOB_BUDGET_S`. Usually Ollama loading the model cold; check `OLLAMA_KEEP_ALIVE=-1` on the M1.
 - **`job … failed: malformed reply`**, or an `off-schema reply` warning: the engine ignored the JSON schema. Common with some cloud models; switch `LLM_MODEL`.
 
+## When a Turn Goes Wrong
+
+A wrong reply has three possible causes. Check them in this order, because each one feeds the next:
+
+1. **What Alexa heard.** Speech-to-text is Alexa's, and a mishearing ("paneer" as "banner") looks like a bad reading. On the Echo, check the Alexa app: *More → Settings → Alexa Privacy → Review Voice History* shows what it heard. In the console's *Test* tab, the *Skill I/O* panel shows the request, and the words are the `text` slot's `value`. If the words are wrong, nothing here can fix it: say it again, more slowly, or in other words.
+
+2. **What the model read.** Send the exact words, with what Alexa had just asked, through the same queue and worker. The question is what Alexa asked last, alone: *"Where are you keeping the butter?"*, not the *"Saved …"* before it. Use *"What did you put away, use up, or want to find?"* after the greeting. This reads the token inside the container, so it never reaches your shell history, and it never writes to Homebox:
+
+   ```bash
+   docker compose exec -T api python - <<'EOF'
+   import json, httpx
+   from homebox_alexa.config import get_settings
+   s = get_settings()
+   r = httpx.post(f"http://127.0.0.1:8080/parse/{s.endpoint_token}", timeout=s.lan_wait_s + 5,
+                  json={"utterance": "brought one kg atta, kept it in the kitchen rack",
+                        "asked": "What did you put away, use up, or want to find?"})
+   print(json.dumps(r.json(), indent=2))
+   EOF
+   ```
+
+   Look at the `reading`:
+   - `answer` is the answer to the question asked;
+   - `places` is a place for each item;
+   - `requests` are the requests, in order, each with an `intent` and its `items` (name, quantity, unit, place) or a `target` for a list or find.
+
+   A wrong intent, a lost place or a made-up item is the model's doing.
+
+3. **What Home Box did with it.** `docker compose logs --since 10m worker api` shows the job (`read by <engine> in …s (N requests)`) and any Homebox failure. The web UI shows what was actually written. If the reading was right and the reply still wrong, that's a bug in the inventory rules. Note the sentence, what was asked, the reading and the reply.
+
+**Then add the sentence to `deploy/wording.txt`**, as `expected | asked | sentence`, so the wording check covers it from now on. Commit it, and if a prompt change is tried for it, follow step 8's rule: one step at a time, and keep it only if nothing that passed before now fails.
+
+## Updating
+
+When new code is pushed, run this on the GL752VW, at a time nobody is talking to Home Box:
+
+```bash
+cd ~/Workspace/homeAI && git pull
+cd homebox-alexa
+git log --oneline -1                     # note it: it's what you'd roll back to next time
+docker compose up -d --build             # rebuilds and recreates api and worker; Redis stays
+docker compose ps                        # all three up
+docker compose logs --tail 5 worker      # "worker ready, parsing via …"
+docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
+```
+
+Then check three things that `git pull` can't do for you:
+
+- **The interaction model.** If `git diff --stat <old-commit> HEAD -- alexa/` lists `interaction-model.json`, paste it and **Build Model** for each locale, as in step 9. Code and model deploy by different routes.
+- **New settings.** `diff <(grep -o '^[A-Z_]*=' .env.example | sort) <(grep -o '^[A-Z_]*=' .env | sort)` lists any setting `.env.example` has and `.env` doesn't. Each has a default, so the stack runs without it, but read what it's for.
+- **The wording check's score.** It should match step 8's baseline, unless the update says otherwise.
+
+Then say a sentence or two on the Echo, from the part of step 11 the change touched.
+
+## Rolling Back
+
+If an update makes things worse, go back to the last commit that worked:
+
+```bash
+git log --oneline -10                    # find it
+git switch --detach <good-commit>
+docker compose up -d --build
+```
+
+If the interaction model changed between the two commits, paste the older `alexa/interaction-model.json` too. To come back to the latest code later, run `git switch home-box && git pull && docker compose up -d --build`, using `main` in place of `home-box` once the branch is merged. Homebox is untouched either way: rolling back the skill never changes the inventory.
+
 ## Failure Modes That Look Like Something Else
 
 **Every turn says "I can't reach the inventory right now".** Homebox is down, `HOMEBOX_API_KEY` expired or is wrong, or the ufw rule from step 5 no longer matches the subnet. The check at the end of step 6 tells which.
 
 **Every sentence says "I couldn't work that out just now", but stop, undo and continue work.** That's the model side: everything but the control words goes through it. Read the worker log line for that job (above).
+
+**Every sentence needs "continue".** Either the worker is stopped, or the model takes longer than `FIRST_WAIT_S`. `docker compose ps` shows whether the worker is up, and its log shows how long each job took. On the local model, over 5.5 s usually means Ollama is loading the model cold: check `OLLAMA_KEEP_ALIVE=-1` on the M1. Also check that `FIRST_WAIT_S` wasn't left at step 11's `0.5`.
+
+**One sentence that should work gets "Sorry, I didn't catch that."** (or *"…any items in that."*) The model read nothing Home Box could act on, or Alexa misheard the words. Work through "When a Turn Goes Wrong" with the exact words, and add the sentence to `deploy/wording.txt`.
 
 **The greeting ends in "There was a problem with the requested skill's response".** The code is reachable before the interaction model's dialog model was built. Paste the model and **Build Model** for each locale.
 
