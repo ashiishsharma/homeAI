@@ -136,8 +136,23 @@ def item(name, quantity=None, unit="", place="", category="Groceries", all_=Fals
     }
 
 
-def parsed(*items: dict) -> dict:
-    return {"ok": True, "items": list(items), "routed_via": "m", "reason": "", "model_seconds": 0.1}
+def request(intent: str, *items: dict, target: str = "") -> dict:
+    return {"intent": intent, "items": list(items), "target": target}
+
+
+def reading(*requests: dict, answer: str = "", places: list[tuple[str, str]] = ()) -> dict:
+    """A worker result: what the model read a sentence into."""
+    return {
+        "ok": True,
+        "reading": {
+            "answer": answer,
+            "places": [{"item": name, "place": place} for name, place in places],
+            "requests": list(requests),
+        },
+        "routed_via": "m",
+        "reason": "",
+        "model_seconds": 0.1,
+    }
 
 
 def worker_replies(

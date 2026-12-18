@@ -18,6 +18,7 @@ def test_knobs_are_read_from_the_environment(monkeypatch):
         "JOB_BUDGET_S": "60",
         "HOMEBOX_URL": "http://hb:3100",
         "LIST_LIMIT": "5",
+        "PROGRESSIVE_AFTER_S": "0.5",
     }
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -31,3 +32,8 @@ def test_knobs_are_read_from_the_environment(monkeypatch):
         60,
     )
     assert (s.homebox_url, s.list_limit) == ("http://hb:3100", 5)
+    assert s.progressive_after_s == 0.5
+
+
+def test_one_moment_waits_for_a_slow_model_by_default():
+    assert Settings(_env_file=None).progressive_after_s == 1.5

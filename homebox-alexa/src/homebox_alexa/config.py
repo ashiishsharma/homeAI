@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     first_wait_s: float = 5.5
     followup_wait_s: float = 5.5
     progressive_response: bool = True
+    # "One moment" is said only when the model hasn't answered within this
+    # long, so a fast model answers without it.
+    progressive_after_s: float = 1.5
     # How long POST /parse blocks for a result. LAN callers are not bound by
     # Alexa's limit; this outlasts job_budget_s so a slow engine under test
     # still gets reported rather than cut off.
