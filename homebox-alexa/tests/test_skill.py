@@ -1168,6 +1168,41 @@ def test_undo_worded_freely_goes_through_the_model(session, store, hb):
     assert "back to 6" in turn.speech
 
 
+def test_an_undo_read_into_a_sentence_with_no_undo_word_is_ignored(session, store, hb):
+    with_worker(store, use(item("eggs", 2)), lambda: session.answer("I used two eggs"))
+    # qwen2.5:7b read this as an undo plus an add.
+    turn, _ = with_worker(
+        store,
+        reading(request("undo"), request("add", item("suitcase", 1, place="attic"))),
+        lambda: session.answer("I put the empty suitcase in the attic"),
+    )
+    assert hb.item_named("eggs").quantity == 4
+    assert hb.item_named("suitcase", "attic") is not None
+    assert turn.speech == f"Saved 1 suitcase, in the attic. {NEXT_ADD}"
+
+
+@pytest.mark.parametrize(
+    "said", ["that was wrong, take it back", "scratch that", "galat ho gaya, hata do", "oops"]
+)
+def test_an_undo_worded_with_an_undo_word_still_undoes(session, store, hb, said):
+    with_worker(store, use(item("eggs", 2)), lambda: session.answer("I used two eggs"))
+    turn, _ = with_worker(store, reading(request("undo")), lambda: session.answer(said))
+    assert hb.item_named("eggs").quantity == 6
+    assert "back to 6" in turn.speech
+
+
+def test_an_undo_read_into_an_answer_with_no_undo_word_is_ignored(session, store, hb):
+    with_worker(store, use(item("eggs", 2)), lambda: session.answer("I used two eggs"))
+    with_worker(store, add(item("jam", 1)), lambda: session.answer("I bought jam"))
+    turn, _ = with_worker(
+        store, reading(request("undo")), lambda: session.answer("put it at the back somewhere")
+    )
+    # Not an undo, so the question isn't dropped: it's asked again.
+    assert session.attributes["question"] is not None
+    assert hb.item_named("eggs").quantity == 4
+    assert turn.speech == "Sorry, I didn't catch that. Where are you keeping the jam?"
+
+
 def test_undo_drops_a_pending_question(session, store, hb):
     with_worker(
         store,

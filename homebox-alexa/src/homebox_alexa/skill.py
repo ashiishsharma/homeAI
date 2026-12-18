@@ -33,6 +33,7 @@ something you bought, and dropping it would lose it without telling you.
 
 import copy
 import logging
+import re
 import time
 
 from ask_sdk_core.dispatch_components import AbstractExceptionHandler, AbstractRequestHandler
@@ -210,18 +211,52 @@ def _slot_value(handler_input: HandlerInput, name: str) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def _requests(reading: dict) -> list[dict]:
-    """A reading's requests, each made safe to act on.
+_UNDO_WORDS = frozenset(
+    [
+        "undo",
+        "undone",
+        "forget",
+        "wrong",
+        "incorrect",
+        "scratch",
+        "cancel",
+        "mistake",
+        "revert",
+        "ignore",
+        "delete",
+        "erase",
+        "oops",
+        "galat",
+    ]
+)
+_TAKE_BACK = re.compile(r"\btake (?:\w+ )?back\b")
+
+
+def _asks_undo(said: str) -> bool:
+    """Whether what was said could be asking to undo: it has an undo-like
+    word, or "take it back". Not known (empty) counts as yes."""
+    text = said.lower()
+    return not text.strip() or bool(
+        _UNDO_WORDS.intersection(re.findall(r"[a-z]+", text)) or _TAKE_BACK.search(text)
+    )
+
+
+def _requests(reading: dict, said: str = "") -> list[dict]:
+    """A reading of ``said``, its requests each made safe to act on.
 
     The worker has validated them, but a turn must never crash on what a
     model said: anything that isn't a request is skipped, and an unknown
-    intent is ``other``.
+    intent is ``other``. An undo needs a word for one in what was said:
+    qwen2.5:7b read "I put the empty suitcase in the attic" as an undo and
+    an add, which took back the sentence before.
     """
     out = []
     for data in reading.get("requests") or []:
         if not isinstance(data, dict):
             continue
         intent = str(data.get("intent") or "").strip().lower()
+        if intent == "undo" and not _asks_undo(said):
+            continue
         request = {
             "intent": intent if intent in INTENTS else "other",
             "items": [i for i in data.get("items") or [] if isinstance(i, dict)],
@@ -281,7 +316,7 @@ def planned_requests(reading: dict, asked: str, answering: bool, said: str) -> l
     for the jam and a find, and dropping the jam would lose it unsaid. Only
     an item that was said, though: ``said`` empty means not known.
     """
-    requests = _requests(reading)
+    requests = _requests(reading, said)
     if answering:
         return requests
     loose = _loose(_placed(reading), _named(requests), said)
@@ -610,7 +645,7 @@ class _Turn:
         return self.run(planned_requests(reading, asked, False, self._said()))
 
     def act_on_question(self, q: Question, reading: dict, words: str = ""):
-        extra = _extras(q, _requests(reading))
+        extra = _extras(q, _requests(reading, words))
         placed = _placed(reading)
         if placed and q.type == WHERE:
             # A place for an item the question isn't about is that item put
@@ -637,7 +672,7 @@ class _Turn:
         # Not an answer. An undo, a done or a help said first is a control
         # word; otherwise every find and listing is answered, an add or use
         # is told to wait, and the question is asked again.
-        requests = _requests(reading)
+        requests = _requests(reading, words)
         first = requests[0]["intent"] if requests else "other"
         if first == "undo":
             return self.undo()

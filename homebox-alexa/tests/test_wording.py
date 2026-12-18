@@ -180,6 +180,16 @@ def test_a_place_for_an_item_never_said_is_not_scored():
     assert intents_of(invented, NEW, "I kept the milk in the store room") == ["add", "list"]
 
 
+def test_an_undo_with_no_undo_word_is_not_scored():
+    reading = {"answer": "", "places": [], "requests": [_add("suitcase", "attic")]}
+    reading["requests"].insert(0, {"intent": "undo", "items": [], "target": ""})
+    assert intents_of(reading, NEW, "I put the empty suitcase in the attic") == ["add"]
+    assert intents_of(reading, NEW, "scratch that, the suitcase is in the attic") == [
+        "undo",
+        "add",
+    ]
+
+
 TREE = [
     {
         "id": "store",
