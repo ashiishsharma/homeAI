@@ -106,7 +106,7 @@ Things worth preserving:
 
 - **A new sentence never supersedes a pending one.** advanced-home-ai discards a pending question when a new one arrives, and losing a stale answer is harmless there. Here the pending job may be something you bought, and discarding it would lose the item without telling you, which is an anti-goal. So any sentence while one is pending, a find or a listing included, gets *"I'm still working on your last one. Say continue first."* (`BUSY`). Only the control words answer straight away.
 - **Only control words skip the model**: stop, cancel, exit, bye, never mind; continue, go on, carry on; yes and no; undo, undo that, that's wrong; that's all, done, nothing else; help. They're matched against the whole utterance, so "undo the milk" goes to the model.
-- **A question waiting for its answer is answered first.** The model is told what was asked, so "in the fridge I think" is an answer to "Where…?". A new add or use while a question waits gets *"Let's finish this first."*; a find or a listing is answered and the question asked again. Requests after the one that raised a question wait in `queued` and run once it's answered. An item restated in the answer ("put the two butter in the fridge") is the answer, not a new add.
+- **A question waiting for its answer is answered first.** The model is told what was asked, so "in the fridge I think" is an answer to "Where…?". A new add or use while a question waits gets *"Let's finish this first."*; every find or listing in the sentence is answered, and the question asked again. Requests after the one that raised a question wait in `queued` and run once it's answered. An item restated in the answer ("put the two butter in the fridge") is the answer, not a new add. Whatever else an answer asks for is never dropped: after a "no" it runs straight away, after a "yes" it waits behind the question. A pending job while a question waits is always its answer, so "yes", "no" or "continue" collects it first.
 - **An answer or places with no question waiting are ignored**; only the requests count. A reading with nothing to do is *"Sorry, I didn't catch that."*
 - **Stopping never hides unsaved work.** "Stop", "that's all" or "no" while a job, a question or queued requests are pending ends with *"Your last one wasn't saved."* Stop, undo and "no" all drop the queued requests.
 - **Homebox failing partway through a sentence** keeps what earlier requests saved, read back and in the undo record, and says *"The rest wasn't saved."*
@@ -139,6 +139,7 @@ The cross-turn state machine is these keys (`skill.py`):
 | `last_place` | The last place saved to, for "same place". |
 | `saved_count` | For the goodbye: "Saved 3 items. Bye." |
 | `undo` | What the last sentence wrote: quantities to restore, items and places to delete. |
+| `started` | The sentence being worked on has started its own `undo` record, so its answers and queued requests add to it. A sentence that has only listed so far hasn't. |
 | `said` | The words of the sentence being worked on, for the note left if the session ends before it's saved. |
 | `resumed` | The pending job came back from an earlier session, so "no" leaves it out instead of ending the session. |
 

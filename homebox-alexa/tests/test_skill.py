@@ -478,6 +478,88 @@ def test_new_request_in_an_answer_runs_after(session, store, hb):
     assert turn.speech.startswith("Saved 1 butter, in the refrigerator. Saved 1 bread")
 
 
+@pytest.mark.parametrize("how", ["queued", "with-the-answer"])
+def test_undo_after_a_listing_question_takes_back_only_this_sentence(session, store, hb, how):
+    with_worker(
+        store,
+        add(item("butter", 1, place="fridge")),
+        lambda: session.answer("I put butter in the fridge"),
+    )
+    listing = request("list", target="almirah")
+    jam = request("add", item("jam", 1, "jar", "pantry"))
+    if how == "queued":
+        first, answer = reading(listing, jam), reading(answer="the bedroom almirah")
+    else:
+        first, answer = reading(listing), reading(jam, answer="the bedroom almirah")
+    turn, _ = with_worker(store, first, lambda: session.answer("what's in the almirah"))
+    assert turn.speech == "The bedroom almirah or the guest room almirah?"
+    with_worker(store, answer, lambda: session.answer("the bedroom one"))
+    assert hb.item_named("jam", "pantry") is not None
+
+    turn = session.answer("undo that")
+    assert hb.item_named("jam") is None
+    assert hb.item_named("butter", "fridge") is not None
+    assert turn.speech.startswith("Undone. I've taken out the jam.")
+
+
+def test_every_aside_is_answered_and_an_add_is_not_dropped_silently(session, store, hb):
+    with_worker(store, add(item("butter", 1)), lambda: session.answer("I bought butter"))
+    prompt = "Where are you keeping the butter?"
+
+    turn, _ = with_worker(
+        store,
+        reading(
+            request("find", target="drill"),
+            request("add", item("bread", 1, place="kitchen rack")),
+        ),
+        lambda: session.answer("where's my drill, and I got bread for the rack"),
+    )
+    assert turn.speech == f"The drill is in the attic. {FINISH_FIRST} {prompt}"
+
+    turn, _ = with_worker(
+        store,
+        reading(request("find", target="drill"), request("find", target="eggs")),
+        lambda: session.answer("where's my drill and the eggs"),
+    )
+    assert turn.speech == (
+        f"The drill is in the attic. You have 6 eggs, in the refrigerator. {prompt}"
+    )
+    assert hb.writes == []
+    assert session.attributes["question"]["prompt"] == prompt
+
+
+def test_no_with_more_requests_drops_the_question_and_runs_the_rest(session, store, hb):
+    with_worker(store, add(item("butter", 1)), lambda: session.answer("I bought butter"))
+    turn, _ = with_worker(
+        store,
+        reading(request("add", item("bread", 1, place="kitchen rack")), answer="no"),
+        lambda: session.answer("no, leave the butter, but I got bread for the rack"),
+    )
+    assert turn.speech == f"{LEFT_OUT} Saved 1 bread, in the kitchen rack. {NEXT_ADD}"
+    assert hb.item_named("bread", "rack") is not None
+    assert hb.item_named("butter") is None
+    assert session.attributes["question"] is None
+
+
+def test_yes_with_more_requests_keeps_them_for_after_the_question(session, store, hb):
+    with_worker(store, add(item("butter", 1)), lambda: session.answer("I bought butter"))
+    prompt = "Where are you keeping the butter?"
+    turn, _ = with_worker(
+        store,
+        reading(request("find", target="drill"), answer="yes"),
+        lambda: session.answer("yes, and where's my drill"),
+    )
+    assert turn.speech == prompt
+    assert len(session.attributes["queued"]) == 1
+
+    turn, _ = with_worker(
+        store, reading(answer="Refrigerator"), lambda: session.answer("the fridge")
+    )
+    assert turn.speech == (
+        f"Saved 1 butter, in the refrigerator. The drill is in the attic. {NEXT_ADD}"
+    )
+
+
 def test_homebox_down_on_the_second_request_keeps_the_first(session, store, hb):
     hb.write_budget = 1  # the butter is written, the jam is not
     turn, _ = with_worker(
@@ -760,18 +842,32 @@ def test_how_much_answer_in_words(session, store, hb):
     assert turn.speech.endswith(NEXT_REMOVE)
 
 
-def test_question_wins_over_pending_job_for_yes(session, store, hb):
+@pytest.mark.parametrize(
+    "reply",
+    [
+        lambda s: s.intent("AMAZON.YesIntent"),
+        lambda s: s.answer("yes"),
+        lambda s: s.intent("AMAZON.NoIntent"),
+        lambda s: s.answer("no"),
+    ],
+    ids=["yes-intent", "yes-text", "no-intent", "no-text"],
+)
+def test_yes_or_no_while_an_answer_is_being_read_collects_it(session, store, hb, reply):
+    # With a question waiting, a pending job is its answer: yes or no after
+    # "say continue" collects that answer rather than answering the question.
     with_worker(
         store,
         add(item("suitcase", 1, place="loft")),
         lambda: session.answer("I put the suitcase in the loft"),
     )
-    job = store.submit("I bought jam", "", [], [])
-    session.attributes["pending_job"] = job
+    thread, _ = worker_replies(store, reading(answer="no"), delay_s=0.5)
+    assert session.answer("no, not the loft").speech == STILL_WORKING
+    thread.join(3)
 
-    session.intent("AMAZON.YesIntent")
-    assert hb.place_named("loft") is not None
-    assert session.attributes["pending_job"] == job
+    turn = reply(session)
+    assert turn.speech == "Where should the suitcase go, then?"
+    assert hb.place_named("loft") is None
+    assert session.attributes["pending_job"] is None
 
 
 def test_continue_collects_an_answer_still_being_read(session, store, hb):

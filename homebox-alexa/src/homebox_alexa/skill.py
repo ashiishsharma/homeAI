@@ -151,6 +151,9 @@ QUEUED = "queued"
 LAST_PLACE = "last_place"
 SAVED_COUNT = "saved_count"
 UNDO = "undo"
+# The sentence being worked on has started its own undo record, so what its
+# answers and queued requests save adds to it.
+STARTED = "started"
 # The words of the sentence being worked on, for the note left if the
 # session ends before it's saved.
 SAID = "said"
@@ -167,6 +170,7 @@ def _fresh_state() -> dict:
         LAST_PLACE: None,
         SAVED_COUNT: 0,
         UNDO: [],
+        STARTED: False,
         SAID: None,
         RESUMED: False,
     }
@@ -360,6 +364,10 @@ class _Turn:
         kind = openers.control(text)
         if kind is None:
             return self.heard(text)
+        if kind == openers.YES:
+            return self.yes(text)
+        if kind == openers.NO:
+            return self.no(text)
         q = self.question
         if q is not None:
             return self.during_question(q, kind, text)
@@ -367,10 +375,6 @@ class _Turn:
             return self.undo()
         if kind == openers.CONTINUE:
             return self.carry_on()
-        if kind == openers.YES:
-            return self.yes()
-        if kind == openers.NO:
-            return self.no()
         if kind in (openers.DONE, openers.STOP):
             return self.goodbye()
         if kind == openers.HELP:
@@ -381,7 +385,9 @@ class _Turn:
         """A control word while a follow-up question is waiting for its answer.
 
         Yes and no answer "Should I add it?"; to any other question, no drops
-        it, with whatever was queued behind it, and yes asks it again.
+        it, with whatever was queued behind it, and yes asks it again. What
+        else the answer asked for (``extra``) is never dropped: after a no
+        it runs now, and after a yes it waits behind the question.
         """
         if kind in (openers.STOP, openers.DONE):
             return self.goodbye()
@@ -395,8 +401,11 @@ class _Turn:
             if kind == openers.NO:
                 self.attrs[QUESTION] = None
                 self.attrs[QUEUED] = []
+                if extra:
+                    return self.run(list(extra), fresh=False, said=[LEFT_OUT])
                 return self.listen(f"{LEFT_OUT} {REPROMPT}")
             if kind == openers.YES:
+                self.attrs[QUEUED] = list(self.attrs.get(QUEUED) or []) + list(extra)
                 return self.listen(q.prompt)
         return self.answer(q, text, extra)
 
@@ -500,35 +509,44 @@ class _Turn:
                 return self.during_question(q, kind, answer, extra)
             return self.answer(q, answer, extra)
 
-        # Not an answer: the first request decides.
+        # Not an answer. An undo, a done or a help said first is a control
+        # word; otherwise every find and listing is answered, an add or use
+        # is told to wait, and the question is asked again.
         requests = _requests(reading)
-        first = requests[0] if requests else {"intent": "other", "target": ""}
-        intent = first["intent"]
-        if intent in ("find", "list"):
-            return self.aside(q, first)
-        if intent == "undo":
+        first = requests[0]["intent"] if requests else "other"
+        if first == "undo":
             return self.undo()
-        if intent == "done":
+        if first == "done":
             return self.goodbye()
-        if intent == "help":
+        if first == "help":
             return self.help()
-        if intent in ("add", "use"):
-            return self.listen(f"{FINISH_FIRST} {q.prompt}")
-        return self.listen(f"{CAUGHT_NOTHING} {q.prompt}")
+        lines = []
+        finish_first = False
+        for request in requests:
+            if request["intent"] in ("find", "list"):
+                line = self.aside(request)
+                if line is None:
+                    finish_first = True
+                else:
+                    lines.append(line)
+            elif request["intent"] in ("add", "use"):
+                finish_first = True
+        if finish_first:
+            lines.append(FINISH_FIRST)
+        if not lines:
+            lines.append(CAUGHT_NOTHING)
+        return self.listen(" ".join([*lines, q.prompt]))
 
-    def aside(self, q: Question, request: dict):
-        """A find or a listing while a question waits: answered, then the
-        question asked again."""
+    def aside(self, request: dict) -> str | None:
+        """A find's or a listing's answer while a question waits, or None for
+        a listing that needs a question of its own: only one can wait."""
         target = request["target"]
         if not target:
-            return self.listen(f"{CAUGHT_NOTHING} {q.prompt}")
+            return CAUGHT_NOTHING
         if request["intent"] == "find":
-            return self.listen(f"{self.engine.find(target)} {q.prompt}")
+            return self.engine.find(target)
         outcome = self.engine.list_place(target, self.s.list_limit)
-        if outcome.question is not None:
-            # Only one question can wait at a time.
-            return self.listen(f"{FINISH_FIRST} {q.prompt}")
-        return self.listen(f"{outcome.speech} {q.prompt}")
+        return None if outcome.question is not None else outcome.speech
 
     def answer(self, q: Question, text: str, extra: list[dict] = ()):
         outcome = self.engine.answer(q, text, self.attrs.get(LAST_PLACE))
@@ -541,6 +559,10 @@ class _Turn:
         was queued behind the question.
         """
         self._record(outcome)
+        if q.kind in ("add", "remove"):
+            # An add's or use's question belongs to a sentence whose record
+            # has started, in this session or (resumed) in the one before.
+            self.attrs[STARTED] = True
         queued = list(self.attrs.get(QUEUED) or [])
         if outcome.question is not None:
             self.attrs[QUESTION] = outcome.question.to_dict()
@@ -565,16 +587,19 @@ class _Turn:
         Undo covers the sentence whole: a new sentence starts a new record
         at its first add or use, and what runs after an answer (``fresh``
         false, ``said`` its read-back) adds to the record of the sentence it
-        answered. The follow-up is the last add's or use's, else "Anything
-        else?" after a find, a listing or an undo.
+        answered, if that sentence started one (``started``); a sentence
+        that so far only listed hasn't. The follow-up is the last add's or
+        use's, else "Anything else?" after a find, a listing or an undo.
         """
         spoken = list(said or [])
         if not requests and not spoken:
             return self.listen(UNCLEAR)
+        if fresh:
+            self.attrs[STARTED] = False
         # Once anything of the sentence is written, a Homebox failure can't
         # be retried by restoring the turn: say what was saved instead.
         wrote = not fresh
-        started = not fresh
+        started = bool(self.attrs.get(STARTED))
         for index, request in enumerate(requests):
             intent, target = request["intent"], request["target"]
             outcome = None
@@ -586,7 +611,7 @@ class _Turn:
                         continue
                     if not started:
                         self.attrs[UNDO] = []
-                        started = True
+                        self.attrs[STARTED] = started = True
                     if intent == "add":
                         outcome = self.engine.add(items, self.attrs.get(LAST_PLACE))
                     else:
@@ -684,19 +709,24 @@ class _Turn:
             return self.listen(q.prompt)
         return self.listen(NOTHING_WAITING)
 
-    def yes(self):
-        # A question waiting for its answer wins, then a pending job.
-        q = self.question
-        if q is not None:
-            return self.during_question(q, openers.YES, "yes")
+    def yes(self, text: str = "yes"):
+        # A pending job comes first: with a question waiting it is the
+        # answer, still being read, so yes after "say continue" collects it.
         if self.attrs.get(PENDING_JOB):
             return self.deliver(self.s.followup_wait_s)
-        return self.listen(NOTHING_WAITING)
-
-    def no(self):
         q = self.question
         if q is not None:
-            return self.during_question(q, openers.NO, "no")
+            return self.during_question(q, openers.YES, text)
+        return self.listen(NOTHING_WAITING)
+
+    def no(self, text: str = "no"):
+        q = self.question
+        if q is not None:
+            if self.attrs.get(PENDING_JOB):
+                # The answer is still being read; it, not this no, settles
+                # the question.
+                return self.deliver(self.s.followup_wait_s)
+            return self.during_question(q, openers.NO, text)
         if self.attrs.get(RESUMED) and self.attrs.get(PENDING_JOB):
             # "Should I finish it?" -- no: you've been told it wasn't saved.
             self.attrs[PENDING_JOB] = None
