@@ -33,16 +33,39 @@ def test_a_malformed_case_names_its_line():
 
 
 def test_intents_of_a_reading():
+    where = "Where are you keeping the milk?"
     assert intents_of(
-        {"answer": "", "places": [], "requests": [{"intent": "use"}, {"intent": "add"}]}
+        {"answer": "", "places": [], "requests": [{"intent": "use"}, {"intent": "add"}]}, where
     ) == ["use", "add"]
     assert intents_of(
-        {"answer": "", "places": [{"item": "milk", "place": "Refrigerator"}], "requests": []}
+        {"answer": "", "places": [{"item": "milk", "place": "Refrigerator"}], "requests": []},
+        where,
     ) == ["answer"]
     assert intents_of(
-        {"answer": "Refrigerator", "places": [], "requests": [{"intent": "add"}]}
+        {"answer": "Refrigerator", "places": [], "requests": [{"intent": "add"}]}, where
     ) == ["answer", "add"]
-    assert intents_of({}) == []
+    assert intents_of({}, where) == []
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "",
+        "What did you put away, use up, or want to find?",
+        "What else did you buy?",
+        "What else did you use up?",
+        "Anything else?",
+    ],
+)
+def test_an_answer_after_an_open_question_is_not_counted(asked):
+    # The skill ignores an answer when no follow-up question waits, so the
+    # check does too; a request the model left out still shows.
+    reading = {
+        "answer": "Pantry",
+        "places": [{"item": "jam", "place": "Pantry"}],
+        "requests": [{"intent": "find"}],
+    }
+    assert intents_of(reading, asked) == ["find"]
 
 
 def test_the_shipped_cases_cover_the_spec():

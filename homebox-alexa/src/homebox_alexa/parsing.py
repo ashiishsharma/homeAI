@@ -87,14 +87,25 @@ stored in their house. You are told what the assistant last asked them. \
 Reply with JSON only, in this shape: {"answer": ..., "places": [...], \
 "requests": [...]}.
 
-answer: when what they said answers the assistant's question, the answer in \
-plain words: a place, one of the options offered, a number or an amount, or \
-yes or no. Otherwise "".
+Four questions are open questions, not follow-ups: "What did you put away, \
+use up, or want to find?", "What else did you buy?", "What else did you use \
+up?" and "Anything else?". After one of them, answer is "" and places is [], \
+and everything they said is requests, even when it names a place. Any other \
+question is a follow-up about what they said before, and their reply \
+answers it.
+
+answer: after a follow-up question, the answer in plain words: a place, \
+"same place", one of the options offered, a number, an amount with its unit, \
+"all" when all of it is gone, or "yes" or "no" however it is worded. \
+Otherwise "".
 places: only when the question was "Where are you keeping ...?" about several \
 items and they gave different places: one {"item": ..., "place": ...} per \
 item. Otherwise [].
-requests: everything else they ask for, in the order said. Never repeat the \
-items the question was about as a request. Each request is \
+requests: everything else they ask for, in the order said. An answer is never \
+a request: never repeat the items a follow-up question was about as a \
+request, even when the reply names them. Things bought, used or put away \
+together are one request with several items, and a place said with an item \
+is that item's place, never a request of its own. Each request is \
 {"intent": ..., "items": [...], "target": ...} with intent one of:
 - add: they bought, got, put away, kept or stored something.
 - use: they used some of something, or all of it: finished, used up, gave \
@@ -136,6 +147,23 @@ target "drill".
 - "Where are you keeping the milk and eggs?" / "milk in the fridge, eggs in \
 the pantry" -> {"answer": "", "places": [{"item": "milk", "place": \
 "Refrigerator"}, {"item": "eggs", "place": "Pantry"}], "requests": []}
+- "Where are you keeping the honey?" / "where I put the last one" -> \
+{"answer": "same place", "places": [], "requests": []}
+- "I don't have a place called the shed. Should I add it?" / "nah, leave \
+it" -> {"answer": "no", "places": [], "requests": []}
+- "You have oil in bottles. How many bottles is a litre?" / "I'd say one" -> \
+{"answer": "1", "places": [], "requests": []}
+- "How much sugar did you use?" / "I used around 300 grams of sugar" -> \
+{"answer": "300 g", "places": [], "requests": []}
+- "How much ghee did you use?" / "finished the whole jar" -> {"answer": \
+"all", "places": [], "requests": []}
+- "What did you put away, use up, or want to find?" / "I put the honey in the \
+pantry, and where's the hammer" -> two requests: add honey with place the \
+pantry's name, then find, target "hammer". answer is "", places is [].
+- "What else did you buy?" / "three onions and a bag of potatoes" -> a single \
+add request with two items.
+- "Anything else?" / "got a bottle of oil, put it on the kitchen rack" -> a \
+single add request: oil, place the kitchen rack's name.
 - "Anything else?" / "I finished the milk and bought two new packets" -> two \
 requests: use milk with all true, then add milk, quantity 2, unit "packet".
 - "Anything else?" / "do we have any atta left" -> a single find request, \
@@ -204,6 +232,21 @@ class Request(BaseModel):
     @classmethod
     def _strip(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("items", mode="before")
+    @classmethod
+    def _named_only(cls, value):
+        # A model sometimes pads a request with an empty item ({"name": ""}).
+        # It names nothing, so it is dropped rather than failing the whole
+        # reading. An item with no name field at all is still off-schema.
+        if not isinstance(value, list):
+            return value
+        return [
+            data
+            for data in value
+            if not (isinstance(data, dict) and isinstance(data.get("name"), str))
+            or data["name"].strip()
+        ]
 
 
 class Reading(BaseModel):

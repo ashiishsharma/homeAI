@@ -13,8 +13,10 @@ Run it inside the api container, where the token and port are known::
 The cases file has one case per line, ``expected | asked | sentence``:
 ``expected`` is comma-separated (``list``, ``use,add``, ``answer``,
 ``answer,add``), where ``answer`` means the reading answered the question
-(an answer or a place per item). ``asked`` may be empty. Blank lines and
-lines starting with ``#`` are skipped.
+(an answer or a place per item). As in the skill, an answer counts only
+after a follow-up question, never after an open one ("Anything else?") or
+nothing. ``asked`` may be empty. Blank lines and lines starting with ``#``
+are skipped.
 """
 
 import sys
@@ -23,6 +25,7 @@ from dataclasses import dataclass
 import httpx
 
 from .config import get_settings
+from .skill import OPEN_QUESTIONS
 
 BASE_URL = "http://127.0.0.1:8080"
 
@@ -48,9 +51,15 @@ def load_cases(text: str) -> list[Case]:
     return cases
 
 
-def intents_of(reading: dict) -> list[str]:
-    """``answer`` if the reading answered the question, then each request's intent."""
-    intents = ["answer"] if reading.get("answer") or reading.get("places") else []
+def intents_of(reading: dict, asked: str) -> list[str]:
+    """``answer`` if the reading answered the question, then each request's intent.
+
+    An answer after an open question, or after nothing, is ignored, as the
+    skill ignores it: only a follow-up question can be answered.
+    """
+    follow_up = bool(asked) and asked not in OPEN_QUESTIONS
+    answered = follow_up and bool(reading.get("answer") or reading.get("places"))
+    intents = ["answer"] if answered else []
     return intents + [str(r.get("intent")) for r in reading.get("requests") or []]
 
 
@@ -62,7 +71,7 @@ def _read(client: httpx.Client, url: str, case: Case) -> list[str] | str:
     body = response.json()
     if not body.get("ok"):
         return f"failed({body.get('reason') or 'unknown'})"
-    return intents_of(body.get("reading") or {})
+    return intents_of(body.get("reading") or {}, case.asked)
 
 
 def main(argv: list[str] | None = None) -> int:

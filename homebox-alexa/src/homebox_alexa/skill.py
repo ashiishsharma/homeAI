@@ -44,7 +44,17 @@ from ask_sdk_model.dialog import ElicitSlotDirective
 
 from . import openers, progressive
 from .config import Settings
-from .engine import NEW_PLACE, WHERE, Engine, Outcome, PartlySaved, Pending, Question, display
+from .engine import (
+    NEW_PLACE,
+    WHERE,
+    Engine,
+    Outcome,
+    PartlySaved,
+    Pending,
+    Question,
+    answers_in_words,
+    display,
+)
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .jobs import JobStore
 from .matching import same_name
@@ -69,6 +79,9 @@ REPROMPT = "What did you put away, use up, or want to find?"
 NEXT_ADD = "What else did you buy?"
 NEXT_REMOVE = "What else did you use up?"
 ANYTHING_ELSE = "Anything else?"
+# What a listening turn asks when no follow-up question waits. The model is
+# told these by name, so it never reads a reply to one as an answer.
+OPEN_QUESTIONS = (REPROMPT, NEXT_ADD, NEXT_REMOVE, ANYTHING_ELSE)
 NOT_SAVED = "Your last one wasn't saved."
 # Homebox went away partway through saving a sentence, and taking back what
 # was written failed too. The undo record holds what is still written.
@@ -159,6 +172,9 @@ STARTED = "started"
 SAID = "said"
 # The pending job came back from an earlier session, so "no" drops it.
 RESUMED = "resumed"
+# The words of a reply to a waiting question while the model reads them, so
+# an answer the model missed can still be read by the engine's own rules.
+REPLY = "reply"
 
 
 def _fresh_state() -> dict:
@@ -173,6 +189,7 @@ def _fresh_state() -> dict:
         STARTED: False,
         SAID: None,
         RESUMED: False,
+        REPLY: None,
     }
 
 
@@ -424,8 +441,10 @@ class _Turn:
         asked = self.attrs.get(ASKED) or REPROMPT
         self.attrs[PENDING_JOB] = self.store.submit(sentence, asked, places, items)
         if self.question is None:
-            # A reply to a question keeps the question's own sentence.
             self.attrs[SAID] = sentence
+        else:
+            # A reply to a question keeps the question's own sentence.
+            self.attrs[REPLY] = sentence
         return self.deliver(self.s.first_wait_s, filler=True)
 
     def _collect(self, job_id: str, wait_s: float, filler: bool) -> dict | None:
@@ -452,6 +471,8 @@ class _Turn:
 
         self.attrs[PENDING_JOB] = None
         self.attrs[RESUMED] = False
+        words = str(self.attrs.get(REPLY) or "")
+        self.attrs[REPLY] = None
         if not result.get("ok"):
             log.warning("job %s not understood: %s", job_id, result.get("reason"))
             return self.listen(COULD_NOT)
@@ -462,7 +483,7 @@ class _Turn:
         # undone by restoring the turn's state: handle it here.
         settled = copy.deepcopy(self.attrs)
         try:
-            return self.act(reading)
+            return self.act(reading, words)
         except PartlySaved as exc:
             log.warning("Homebox failed mid-write applying job %s", job_id, exc_info=True)
             self.attrs.clear()
@@ -486,15 +507,15 @@ class _Turn:
                 return self.listen(f"{UNREACHABLE} {NOT_SAVED}")
             return self.listen(UNREACHABLE, REPROMPT)
 
-    def act(self, reading: dict):
+    def act(self, reading: dict, words: str = ""):
         q = self.question
         if q is not None:
-            return self.act_on_question(q, reading)
+            return self.act_on_question(q, reading, words)
         # With no question waiting, an answer or places are the model's
         # invention: only the requests count.
         return self.run(_requests(reading))
 
-    def act_on_question(self, q: Question, reading: dict):
+    def act_on_question(self, q: Question, reading: dict, words: str = ""):
         extra = _extras(q, _requests(reading))
         placed = _placed(reading)
         if placed and q.type == WHERE:
@@ -520,9 +541,15 @@ class _Turn:
             return self.goodbye()
         if first == "help":
             return self.help()
+        if words and not extra and answers_in_words(q, words):
+            # The model found no answer and nothing else asked for (at most
+            # the question's own item, restated), but the words answer it by
+            # the engine's own rules: "same place", "two", "all of it".
+            return self.answer(q, words)
         lines = []
         finish_first = False
-        for request in requests:
+        # The question's own items restated aren't new requests: only extras.
+        for request in extra:
             if request["intent"] in ("find", "list"):
                 line = self.aside(request)
                 if line is None:

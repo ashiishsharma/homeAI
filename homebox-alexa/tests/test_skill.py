@@ -842,6 +842,77 @@ def test_how_much_answer_in_words(session, store, hb):
     assert turn.speech.endswith(NEXT_REMOVE)
 
 
+# Seen on the M1's qwen2.5:7b: a short answer read as nothing, as "other",
+# or as the question's own item restated. The words are then read by the
+# engine's own rules, as stage 1 read every answer.
+
+
+def test_same_place_the_model_missed_is_still_the_answer(session, store, hb):
+    with_worker(
+        store,
+        add(item("butter", 1, place="kitchen rack")),
+        lambda: session.answer("I put butter on the kitchen rack"),
+    )
+    with_worker(store, add(item("jam", 1)), lambda: session.answer("I bought jam"))
+    turn, _ = with_worker(store, reading(), lambda: session.answer("same place"))
+    assert hb.item_named("jam", "rack") is not None
+    assert "in the kitchen rack" in turn.speech
+
+
+def test_a_number_the_model_read_as_other_is_still_the_answer(session, store, hb):
+    turn, _ = with_worker(
+        store,
+        add(item("milk", 1, "litre", "fridge")),
+        lambda: session.answer("I bought a litre of milk for the fridge"),
+    )
+    assert turn.speech == "You have milk in packets. How many packets is a litre?"
+    turn, _ = with_worker(store, reading(request("other")), lambda: session.answer("two"))
+    assert hb.item_named("milk", "fridge").quantity == 4
+    assert turn.speech.endswith(NEXT_ADD)
+
+
+@pytest.mark.parametrize(
+    "said, restated, left",
+    [
+        ("about two hundred grams", item("rice", 200, "g"), 0.8),
+        ("all of it", item("rice", None, all_=True), 0),
+    ],
+)
+def test_an_amount_the_model_restated_is_still_the_answer(session, store, hb, said, restated, left):
+    with_worker(store, use(item("rice", None)), lambda: session.answer("I used some rice"))
+    turn, _ = with_worker(store, use(restated), lambda: session.answer(said))
+    assert hb.item_named("rice").quantity == pytest.approx(left)
+    assert turn.speech.endswith(NEXT_REMOVE)
+
+
+def test_a_restated_item_with_no_answer_is_not_a_new_request(session, store, hb):
+    with_worker(store, use(item("rice", None)), lambda: session.answer("I used some rice"))
+    turn, _ = with_worker(
+        store, use(item("rice", None)), lambda: session.answer("the rice, you know")
+    )
+    assert turn.speech == f"{CAUGHT_NOTHING} How much rice did you use?"
+    assert hb.item_named("rice").quantity == 1
+
+
+def test_words_are_not_an_answer_when_the_reply_asks_for_something_else(session, store, hb):
+    # "finished" alone reads as "all of it"; the milk is a request of its own.
+    with_worker(store, use(item("rice", None)), lambda: session.answer("I used some rice"))
+    turn, _ = with_worker(
+        store,
+        use(item("milk", None, all_=True)),
+        lambda: session.answer("I finished the milk"),
+    )
+    assert turn.speech == f"{FINISH_FIRST} How much rice did you use?"
+    assert hb.item_named("rice").quantity == 1
+
+
+def test_any_words_are_not_taken_as_a_place(session, store, hb):
+    with_worker(store, add(item("butter", 1)), lambda: session.answer("I bought butter"))
+    turn, _ = with_worker(store, reading(), lambda: session.answer("hmm let me think"))
+    assert turn.speech == f"{CAUGHT_NOTHING} Where are you keeping the butter?"
+    assert hb.writes == []
+
+
 @pytest.mark.parametrize(
     "reply",
     [

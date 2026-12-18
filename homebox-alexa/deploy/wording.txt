@@ -4,9 +4,12 @@
 #
 # One case per line: expected | asked | sentence
 #   expected  comma-separated intents in order: add, use, list, find, undo,
-#             done, help, other; "answer" first when the sentence answers the
-#             question (an answer, or a place per item).
-#   asked     what the assistant had just asked; empty means nothing.
+#             done, help, other; "answer" first when the sentence answers a
+#             follow-up question (an answer, or a place per item). After an
+#             open question ("Anything else?") an answer is ignored, as the
+#             skill ignores it.
+#   asked     what the assistant had just asked (the question alone, as the
+#             skill sends it); empty means nothing.
 # The check compares intents only, never items or places, so a case stays
 # true whatever is in the inventory. Add a line whenever a real sentence is
 # misread.
@@ -71,7 +74,7 @@ use,use | What did you put away, use up, or want to find? | used two eggs and fi
 add,list | What did you put away, use up, or want to find? | put the curd in the fridge and tell me what else is in there
 
 # --- undo, done, help -------------------------------------------------------------------
-undo | Saved 2 packets of milk, in the refrigerator. What else did you buy? | forget that
+undo | What else did you buy? | forget that
 undo | Anything else? | that was wrong, take it back
 done | What else did you buy? | I'm good, that's it for now
 done | Anything else? | nothing more

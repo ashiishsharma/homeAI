@@ -162,6 +162,26 @@ def is_no(text: str) -> bool:
     return _said(text) in _NO
 
 
+def answers_in_words(question: "Question", text: str) -> bool:
+    """Whether these words alone answer the question, by ``Engine.answer``'s rules.
+
+    For a model that read nothing in a reply: "same place", yes or no, a
+    number for a unit clash, an amount for "How much…?". A which-one
+    question isn't covered, and a where-question only by "same place",
+    because ``answer`` takes any other words as the name of a place.
+    """
+    if question.type == WHERE:
+        return _said(text) in _SAME_PLACE
+    if question.type == NEW_PLACE:
+        return is_yes(text) or is_no(text)
+    if question.type == CLASH:
+        factor = parse_number(text)
+        return bool(factor and factor > 0)
+    if question.type == HOW_MUCH:
+        return parse_amount(text) is not None
+    return False
+
+
 def display(text: str) -> str:
     """Spoken words without a leading article: "the loft" -> "loft"."""
     words = text.strip().split()

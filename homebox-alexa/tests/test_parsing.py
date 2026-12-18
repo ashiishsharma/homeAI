@@ -138,6 +138,29 @@ def test_off_schema_reading_is_rejected(text):
     assert read_reply(text) is None
 
 
+def test_a_nameless_item_is_dropped_not_the_reading():
+    # qwen2.5:7b read "all of it" as the rice, plus an item with no name.
+    reading = read_reply(
+        _reading(
+            _request(
+                "use",
+                _item(quantity=None, unit="", all=True),
+                _item(name="", quantity=None, unit=""),
+            )
+        )
+    )
+    assert [i.name for i in reading.requests[0].items] == ["rice"]
+
+
+def test_the_prompt_names_every_open_question():
+    from homebox_alexa.skill import OPEN_QUESTIONS
+
+    system = build_messages("x", "", [], [])[0]["content"]
+    assert len(OPEN_QUESTIONS) == 4
+    for question in OPEN_QUESTIONS:
+        assert f'"{question}"' in system
+
+
 def test_an_empty_reading_is_valid():
     reading = read_reply(_reading())
     assert (reading.answer, reading.places, reading.requests) == ("", [], [])
