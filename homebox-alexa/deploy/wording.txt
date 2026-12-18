@@ -13,9 +13,10 @@
 #             An intent may add "@" and where the skill should end up:
 #             "add@store room almirah", or "which" (it asks which one), "new"
 #             (no such place) or "none" (no place said).
-# Without "@" the check compares intents only, never items or places, so a
-# case stays true whatever is in the inventory. The "@" cases at the end need
-# their places in Homebox (see there). Add a line whenever a real sentence is
+# Without "@" the check compares intents only, never items or places. But the
+# model is told the household's place names, so a listing of a place the
+# household doesn't have may be read as a find: name places you have. The "@"
+# cases at the end need their places in Homebox (see there). Add a line whenever a real sentence is
 # misread.
 
 # --- adding -------------------------------------------------------------------
@@ -44,7 +45,7 @@ list | What did you put away, use up, or want to find? | what's in the refrigera
 list | What did you put away, use up, or want to find? | what all I have in my kitchen
 list | Anything else? | what all items are there in the fridge
 list | What did you put away, use up, or want to find? | tell me what's kept in the attic
-list | What did you put away, use up, or want to find? | what do we have in the pantry
+list | What did you put away, use up, or want to find? | what do we have in the hall
 
 # --- finding --------------------------------------------------------------------
 find | What did you put away, use up, or want to find? | where is the drill

@@ -195,7 +195,7 @@ docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
 How it scores:
 
 - Each line of `wording.txt` is `expected | asked | sentence`. It goes through `/parse`, so it **never writes to Homebox**.
-- Most cases compare only the intents, never the items or places, so they stay true whatever is in the inventory.
+- Most cases compare only the intents, never the items or places, so they stay true whatever is in the inventory. The model is told the household's place names, though, so a listing of a place you don't have may be read as a find: the cases name places most households have, and you can change one to a place of yours.
 - **A place case** adds `@` and where the skill should end up: `add@store room almirah`, `list@store room`, or `add@which` when only a shared name ("the almirah") was said and the skill should ask which one. The check reads the household's places from Homebox (read only, and only when a case has `@`) and resolves the reading with the skill's own matcher. These twelve need their places in Homebox: Store Room › Almirah, Bedroom › Almirah, Kitchen › Open Almirah, an Attic in each of Store Room and Kitchen, and a Refrigerator, named in any case or spacing. If yours differ, edit the cases to your own places.
 - A reading is scored the way the skill acts on it:
   - `answer` counts only after a follow-up question: *"Where…?"*, a which-one, *"Should I add it?"*, a unit clash, *"How much…?"*;
@@ -206,11 +206,9 @@ How it scores:
 - Under each mismatch, `read:` is the whole reading, which is what a miss needs to be understood.
 - It exits non-zero if any case was read differently.
 
-**The baseline.** On `custom:qwen2.5:7b`, the 54 intent cases scored **48/54** (2026-12-18). The first run with all 66 cases scored **54/66**. Besides the six known misses below, there were:
-- *"what do we have in the pantry"*, read as a find in a household with no Pantry;
-- five place misses: three adds whose place was dropped, an undo read into *"I put the empty suitcase in the attic"*, and a place invented for milk in *"what all is there in the store room"*.
+**The baseline.** On `custom:qwen2.5:7b`, the check scores **59/66** (2026-12-18). All twelve place cases pass. The seven misses are the six below plus *"what do we have in the pantry"*, read as a find in a household with no Pantry. That line now says "the hall" and hasn't been measured since, so expect 60/66; a find for it would be the same miss again.
 
-The last three scoring rules above came with the skill changes made for those five. With them the check scored **58/66** (2026-12-18): four of the five passed, and the store room listing was read as nothing but a place for milk. That reading is now a listing too, so the next run sets the baseline. These are the six known misses:
+How it got there: the 54 intent cases scored 48/54, and the first run with the place cases 54/66. The last three scoring rules above came with the skill changes made for its five place misses. These are the six known misses:
 
 | Sentence | Asked | Read as | On the Echo |
 |---|---|---|---|
