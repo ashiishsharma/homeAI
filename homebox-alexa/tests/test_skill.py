@@ -1057,13 +1057,30 @@ def test_a_place_for_another_item_in_a_where_answer_is_put_away(session, store, 
     )
 
 
-def test_a_place_for_an_item_never_said_is_not_saved(session, store, hb):
+def test_a_place_for_an_item_never_said_is_not_saved_but_listed(session, store, hb):
     # qwen2.5:7b read "what all is there in the store room" as a place for
-    # milk, which nobody mentioned: saving it would be a wrong save.
+    # milk, which nobody mentioned, and nothing else: saving it would be a
+    # wrong save, but the place is what the sentence was about.
+    listed, _ = with_worker(
+        store,
+        reading(request("list", target="the kitchen")),
+        lambda: session.answer("what's in the kitchen"),
+    )
     turn, _ = with_worker(
         store,
         reading(places=[("milk", "Kitchen")]),
         lambda: session.answer("what all is there in the kitchen"),
+    )
+    assert turn.speech == listed.speech
+    assert "kitchen" in turn.speech.lower()
+    assert hb.writes == []
+
+
+def test_places_for_unsaid_items_in_two_places_are_not_a_listing(session, store, hb):
+    turn, _ = with_worker(
+        store,
+        reading(places=[("milk", "Kitchen"), ("drill", "Attic")]),
+        lambda: session.answer("hmm, let me think"),
     )
     assert turn.speech == UNCLEAR
     assert hb.writes == []

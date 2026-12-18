@@ -316,15 +316,31 @@ def planned_requests(reading: dict, asked: str, answering: bool, said: str) -> l
     read "I kept the jam in the pantry, and where are the eggs" as a place
     for the jam and a find, and dropping the jam would lose it unsaid. Only
     an item that was said, though: ``said`` empty means not known.
+
+    A reading of nothing but places for items never said, all one place, is
+    a listing of it: qwen2.5:7b read "what all is there in the store room"
+    as just a place for milk. A listing writes nothing, so a wrong guess
+    costs only what is spoken.
     """
     requests = _requests(reading, said)
     if answering:
         return requests
-    loose = _loose(_placed(reading), _named(requests), said)
+    placed = _placed(reading)
+    loose = _loose(placed, _named(requests), said)
     if not loose:
+        if not requests:
+            return _invented_listing(placed)
         return requests
     intent = "use" if asked == NEXT_REMOVE else "add"
     return [{"intent": intent, "items": loose, "target": ""}, *requests]
+
+
+def _invented_listing(placed: list[tuple[str, str]]) -> list[dict]:
+    """A listing of the one place given to items, or nothing if none or several."""
+    places = [place.strip() for _, place in placed if place.strip()]
+    if not places or any(not same_name(place, places[0]) for place in places):
+        return []
+    return [{"intent": "list", "items": [], "target": places[0]}]
 
 
 def needs_place_said(requests: list[dict], said: str) -> bool:
