@@ -10,6 +10,7 @@ from homebox_alexa.matching import (
     place_phrase,
     place_words,
     same_name,
+    sentence_place,
 )
 from homebox_alexa.records import Item, Place
 
@@ -159,6 +160,25 @@ def test_a_which_one_answer_matches_however_it_is_written(offered_store, said):
     options = [("bed", "the bedroom attic"), ("kit", "the kitchen attic"), ("store", offered_store)]
 
     assert choose(said, options) == "store"
+
+
+@pytest.mark.parametrize(
+    "sentence, leave_out, expected",
+    [
+        ("I put the shawl in the almirah in the store room", ["shawl"], "store room almirah"),
+        ("I kept the mixer in the kitchen attic", ["mixer"], "kitchen attic"),
+        ("I kept the rice sacks in the storeroom", ["rice sacks"], "store room"),
+        ("I kept the kitchen mixer in the bathroom", ["kitchen mixer"], "bathroom"),
+        # One name shared by several places: the which-one question asks.
+        ("I put the suitcase in the almirah", ["suitcase"], "almirah"),
+        ("I bought a new kitchen", ["kitchen"], ""),
+        ("the shawl is in the bathroom or the bedroom", ["shawl"], ""),
+        ("I kept the jam, and what's in the bathroom", ["jam", "the bathroom"], ""),
+        ("I bought jam", ["jam"], ""),
+    ],
+)
+def test_the_place_a_sentence_names_apart_from_what_it_leaves_out(sentence, leave_out, expected):
+    assert sentence_place(sentence, leave_out, _named("StoreRoom")) == expected
 
 
 def test_descendants():

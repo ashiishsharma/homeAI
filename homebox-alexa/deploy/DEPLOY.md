@@ -200,15 +200,21 @@ How it scores:
 - A reading is scored the way the skill acts on it:
   - `answer` counts only after a follow-up question: *"Where…?"*, a which-one, *"Should I add it?"*, a unit clash, *"How much…?"*;
   - after one of the four open questions (*"What did you put away, use up, or want to find?"*, *"What else did you buy?"*, *"What else did you use up?"*, *"Anything else?"*), an answer is ignored, as the skill ignores it;
-  - a place given for an item no request names counts as an add, or as a use after *"What else did you use up?"*, because that is what the skill does with it.
+  - a place given for an item no request names counts as an add, or as a use after *"What else did you use up?"*, because that is what the skill does with it, but only for an item actually said;
+  - an undo counts only if the sentence has a word for one ("undo", "forget", "wrong", "scratch that", "take it back", "galat", …);
+  - an add the model left without a place, in a sentence where nothing else got one, is placed where the sentence says, if it names one place apart from its items and what it finds or lists. A name several places share ("the attic") scores `which`.
 - Under each mismatch, `read:` is the whole reading, which is what a miss needs to be understood.
 - It exits non-zero if any case was read differently.
 
-**The baseline.** On `custom:qwen2.5:7b`, the 54 intent cases score **48/54** (2026-12-18). The twelve place cases are new and not yet measured: their first run sets their baseline. These are the six known misses:
+**The baseline.** On `custom:qwen2.5:7b`, the 54 intent cases scored **48/54** (2026-12-18). The first run with all 66 cases scored **54/66**. Besides the six known misses below, there were:
+- *"what do we have in the pantry"*, read as a find in a household with no Pantry;
+- five place misses: three adds whose place was dropped, an undo read into *"I put the empty suitcase in the attic"*, and a place invented for milk in *"what all is there in the store room"*.
+
+The last three scoring rules above came with the skill changes made for those five, so the next run sets the baseline. These are the six known misses:
 
 | Sentence | Asked | Read as | On the Echo |
 |---|---|---|---|
-| brought one kg atta, kept it in the kitchen rack | What did you put away…? | an add with no place, and a find for atta | **Heard.** One extra *"Where are you keeping the atta?"*. After "the kitchen rack" it saves the atta, then also says where it is. |
+| brought one kg atta, kept it in the kitchen rack | What did you put away…? | an add with no place, and a find for atta | **Heard, mildly.** The add takes the kitchen rack from the sentence, so the atta is saved there, and then the skill also says where the atta is. |
 | same place | Where are you keeping the butter? | nothing | Handled: the skill reads "same place" itself. |
 | no, don't add it | …Should I add it? | nothing | Handled: a reply that starts with "no" is a no. |
 | two | How many packets is a litre? | other | Handled: the number is read from the words. |

@@ -967,6 +967,59 @@ def test_an_adds_target_naming_its_own_item_is_not_a_place(session, store, hb):
     assert hb.writes == []
 
 
+def test_an_add_the_model_left_unplaced_takes_the_place_said(session, store, hb):
+    # qwen2.5:7b dropped the place from "I kept the mixer in the kitchen attic".
+    turn, _ = with_worker(
+        store,
+        add(item("mixer", 1, category="Household")),
+        lambda: session.answer("I kept the mixer in the attic"),
+    )
+    assert hb.item_named("mixer", "attic") is not None
+    assert turn.speech == f"Saved 1 mixer, in the attic. {NEXT_ADD}"
+
+
+def test_an_unplaced_add_to_a_shared_place_name_asks_which(session, store, hb):
+    turn, _ = with_worker(
+        store,
+        add(item("shawl", 1, category="Clothes")),
+        lambda: session.answer("I kept the shawl in the almirah"),
+    )
+    assert turn.speech == "The bedroom almirah or the guest room almirah?"
+    assert hb.writes == []
+
+
+@pytest.mark.parametrize(
+    "said, reading_of",
+    [
+        # The item's own name is no place.
+        ("I bought a new kitchen rack", add(item("kitchen rack", 1))),
+        # Two places said: which one isn't for the skill to guess.
+        ("I moved the jam from the pantry to the fridge", add(item("jam", 1))),
+        # A listing's place is the listing's.
+        (
+            "I kept the jam, and what's in the fridge",
+            reading(request("add", item("jam", 1)), request("list", target="the fridge")),
+        ),
+    ],
+)
+def test_an_unplaced_add_still_asks_where_unless_one_place_is_its_own(
+    session, store, hb, said, reading_of
+):
+    turn, _ = with_worker(store, reading_of, lambda: session.answer(said))
+    assert turn.speech.startswith("Where are you keeping the ")
+    assert hb.writes == []
+
+
+def test_a_sentence_place_is_not_used_when_the_model_placed_another_item(session, store, hb):
+    turn, _ = with_worker(
+        store,
+        add(item("butter", 1, place="fridge"), item("jam", 1, "jar")),
+        lambda: session.answer("I kept butter in the fridge and a jar of jam"),
+    )
+    assert hb.item_named("jam", "fridge") is None
+    assert turn.speech.endswith("Where are you keeping the jam?")
+
+
 def test_after_what_else_did_you_use_up_a_place_alone_is_a_use(session, store, hb):
     with_worker(store, use(item("eggs", 2)), lambda: session.answer("I used two eggs"))
     turn, _ = with_worker(
@@ -1387,6 +1440,17 @@ def test_homebox_down_after_the_model_answered_says_not_saved(session, store, hb
     assert turn.speech.startswith(UNREACHABLE)
     assert NOT_SAVED in turn.speech
     assert turn.listens
+    assert session.attributes["pending_job"] is None
+
+
+def test_homebox_down_while_reading_the_places_said_says_not_saved(session, store, hb):
+    thread, _ = worker_replies(
+        store, add(item("mixer", 1)), before_publish=lambda: setattr(hb, "fail", True)
+    )
+    turn = session.answer("I kept the mixer in the attic")
+    thread.join(3)
+    assert turn.speech.startswith(UNREACHABLE)
+    assert NOT_SAVED in turn.speech
     assert session.attributes["pending_job"] is None
 
 

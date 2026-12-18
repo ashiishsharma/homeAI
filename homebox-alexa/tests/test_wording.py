@@ -190,6 +190,15 @@ def test_an_undo_with_no_undo_word_is_not_scored():
     ]
 
 
+def test_an_unplaced_add_is_scored_at_the_place_the_sentence_names():
+    shawl = {"answer": "", "places": [], "requests": [_add("shawl")]}
+    said = "I put the shawl in the almirah in the store room"
+    assert places_of(shawl, NEW, PLACES, said) == ["store room almirah"]
+    assert places_of(shawl, NEW, PLACES) == ["none"]
+    almirah = {"answer": "", "places": [], "requests": [_add("almirah")]}
+    assert places_of(almirah, NEW, PLACES, "I bought a new almirah") == ["none"]
+
+
 def test_an_answer_with_an_undo_is_scored_by_what_was_said():
     where = "Where are you keeping the saree?"
     answer = {

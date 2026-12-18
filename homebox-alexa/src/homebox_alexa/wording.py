@@ -36,7 +36,7 @@ from .config import get_settings
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .matching import match_places, place_phrase
 from .records import Place
-from .skill import OPEN_QUESTIONS, planned_requests
+from .skill import OPEN_QUESTIONS, planned_requests, with_place_said
 
 BASE_URL = "http://127.0.0.1:8080"
 
@@ -99,7 +99,10 @@ def places_of(reading: dict, asked: str, places: list[Place], said: str = "") ->
         placed = [p for p in reading.get("places") or [] if isinstance(p, dict)]
         given = [str(p.get("place") or "") for p in placed] or [str(reading.get("answer") or "")]
         out.append("+".join(place_of(text, places) for text in given))
-    for request in planned_requests(reading, asked, follow_up, said):
+    requests = planned_requests(reading, asked, follow_up, said)
+    if not follow_up:
+        requests = with_place_said(requests, said, places)
+    for request in requests:
         if request["intent"] in ("add", "use"):
             each = [place_of(str(i.get("place") or ""), places) for i in request["items"]]
             out.append("+".join(dict.fromkeys(each)))

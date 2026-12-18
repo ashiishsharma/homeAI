@@ -58,8 +58,9 @@ from .engine import (
 )
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .jobs import JobStore
-from .matching import place_names_for_model, said_in, same_name
+from .matching import place_names_for_model, said_in, same_name, sentence_place
 from .parsing import INTENTS
+from .records import Place
 from .speech import clean, join
 
 log = logging.getLogger(__name__)
@@ -324,6 +325,37 @@ def planned_requests(reading: dict, asked: str, answering: bool, said: str) -> l
         return requests
     intent = "use" if asked == NEXT_REMOVE else "add"
     return [{"intent": intent, "items": loose, "target": ""}, *requests]
+
+
+def needs_place_said(requests: list[dict], said: str) -> bool:
+    """Whether the model left an add without a place, and gave no place to
+    anything else the sentence asks for, so the sentence itself is looked at."""
+    items = [data for r in requests for data in r["items"]]
+    return (
+        bool(said.strip())
+        and any(_unplaced_add(r) for r in requests)
+        and not any(str(data.get("place") or "").strip() for data in items)
+    )
+
+
+def with_place_said(requests: list[dict], said: str, places: list[Place]) -> list[dict]:
+    """Every add put where the sentence says, if it names one place apart
+    from the items and targets (or one name several places share, which
+    then gets the which-one question): qwen2.5:7b left "I kept the mixer in
+    the kitchen attic" without a place. Otherwise "Where…?" is asked, as
+    ever: "I bought a new box" doesn't name the Box, and a sentence naming
+    two places leaves the choice to the user."""
+    if not needs_place_said(requests, said):
+        return requests
+    phrase = sentence_place(said, _named(requests), places)
+    if not phrase:
+        return requests
+    return [
+        {**r, "items": [{**data, "place": phrase} for data in r["items"]]}
+        if r["intent"] == "add"
+        else r
+        for r in requests
+    ]
 
 
 def _named(requests: list[dict]) -> list[str]:
@@ -642,7 +674,11 @@ class _Turn:
         # With no question waiting, an answer is the model's invention, and
         # a place counts only for an item no request names.
         asked = self.attrs.get(ASKED) or REPROMPT
-        return self.run(planned_requests(reading, asked, False, self._said()))
+        said = self._said()
+        requests = planned_requests(reading, asked, False, said)
+        if needs_place_said(requests, said):
+            requests = with_place_said(requests, said, self.engine.hb.places())
+        return self.run(requests)
 
     def act_on_question(self, q: Question, reading: dict, words: str = ""):
         extra = _extras(q, _requests(reading, words))

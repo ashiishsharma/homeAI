@@ -128,7 +128,10 @@ def match_places(spoken: str, places: list[Place]) -> list[Place]:
        named ("bedroom almirah"), and the top scorers win. Two places left
        means the phrase is ambiguous.
     """
-    tokens = _place_tokens(spoken)
+    return _match_tokens(_place_tokens(spoken), places)
+
+
+def _match_tokens(tokens: list[str], places: list[Place]) -> list[Place]:
     by_id = {place.id: place for place in places}
     spans = {place.id: _spans(tokens, place.name) for place in places}
     candidates = [place for place in places if spans[place.id]]
@@ -149,6 +152,31 @@ def match_places(spoken: str, places: list[Place]) -> list[Place]:
 
     best = max(score(c) for c in candidates)
     return [c for c in candidates if score(c) == best]
+
+
+# Stands in for a word left out, so no name is matched across the gap.
+_GAP = "\0"
+
+
+def sentence_place(sentence: str, leave_out: list[str], places: list[Place]) -> str:
+    """The place a whole sentence names, as a phrase an add can carry, or "".
+
+    One place is its phrase ("store room almirah"). Several places of one
+    name ("the almirah", shared by two bedrooms) are that name, so the
+    which-one question is asked. Different places named, or none, are "".
+    The names in ``leave_out`` (the items said, what is being found or
+    listed) are no place here: "I bought a new box" doesn't name the Box.
+    """
+    tokens = _place_tokens(sentence)
+    for name in leave_out:
+        for start, end in _spans(tokens, name):
+            tokens[start:end] = [_GAP] * (end - start)
+    found = _match_tokens(tokens, places)
+    if len(found) == 1:
+        return place_phrase(found[0], places).removeprefix("the ")
+    if found and len({_place_key(p.name) for p in found}) == 1:
+        return _as_words(found[0].name).lower()
+    return ""
 
 
 def phrase_keys(text: str) -> set[str]:
