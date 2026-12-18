@@ -43,8 +43,6 @@ class HomeboxClient:
         self._auth = {"Authorization": f"Bearer {settings.homebox_api_key}"}
         # (location type id, item type id), fetched once.
         self._types: tuple[str, str] | None = None
-        # Tag name (lower case) -> tag id.
-        self._tags: dict[str, str] | None = None
 
     # --- plumbing ----------------------------------------------------------
 
@@ -84,14 +82,17 @@ class HomeboxClient:
         return self._types
 
     def _tag_id(self, name: str) -> str:
-        if self._tags is None:
-            self._tags = {
-                t["name"].lower(): t["id"] for t in self._json("GET", "/tags") or [] if t.get("name")
-            }
+        """The category tag's id, created if Homebox has none by that name.
+
+        Read afresh for every new item, never remembered: a tag deleted in
+        the web UI would otherwise be sent again, and Homebox refuses an item
+        carrying a tag it no longer has.
+        """
         key = name.lower()
-        if key not in self._tags:
-            self._tags[key] = self._json("POST", "/tags", json={"name": name})["id"]
-        return self._tags[key]
+        for tag in self._json("GET", "/tags") or []:
+            if str(tag.get("name") or "").lower() == key:
+                return tag["id"]
+        return self._json("POST", "/tags", json={"name": name})["id"]
 
     # --- reads -------------------------------------------------------------
 

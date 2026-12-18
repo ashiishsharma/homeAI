@@ -152,13 +152,23 @@ def test_failed_unit_write_removes_the_half_made_item(settings):
     assert delete.called
 
 
+def _tags_over_time(*lists):
+    """GET /tags answering each call with the next list: the tags as Homebox
+    holds them at that moment."""
+    respx.get(f"{API}/entity-types").mock(return_value=httpx.Response(200, json=TYPES))
+    return respx.get(f"{API}/tags").mock(
+        side_effect=[httpx.Response(200, json=tags) for tags in lists]
+    )
+
+
 @respx.mock
 def test_missing_tag_is_created_once(settings):
-    _mock_types_and_tags([])
-    tag_post = respx.post(f"{API}/tags").mock(
-        return_value=httpx.Response(201, json={"id": "tag-t", "name": "Tools"})
+    tools = {"id": "tag-t", "name": "Tools"}
+    _tags_over_time([], [tools])
+    tag_post = respx.post(f"{API}/tags").mock(return_value=httpx.Response(201, json=tools))
+    create = respx.post(f"{API}/entities").mock(
+        return_value=httpx.Response(201, json={"id": "new"})
     )
-    respx.post(f"{API}/entities").mock(return_value=httpx.Response(201, json={"id": "new"}))
     client = HomeboxClient(settings)
 
     client.create_item("drill", 1, "a", "", "Tools")
@@ -166,6 +176,44 @@ def test_missing_tag_is_created_once(settings):
 
     assert tag_post.call_count == 1
     assert json.loads(tag_post.calls.last.request.content) == {"name": "Tools"}
+    assert [json.loads(c.request.content)["tagIds"] for c in create.calls] == [["tag-t"]] * 2
+
+
+@respx.mock
+def test_a_tag_deleted_in_the_web_ui_is_made_again_not_reused(settings):
+    # Homebox refuses an item carrying a tag it no longer has, so a
+    # remembered id would fail every new item in that category.
+    _tags_over_time([{"id": "tag-old", "name": "Groceries"}], [])
+    respx.post(f"{API}/tags").mock(
+        return_value=httpx.Response(201, json={"id": "tag-new", "name": "Groceries"})
+    )
+    create = respx.post(f"{API}/entities").mock(
+        return_value=httpx.Response(201, json={"id": "new"})
+    )
+    client = HomeboxClient(settings)
+
+    client.create_item("milk", 1, "a", "", "Groceries")
+    client.create_item("eggs", 6, "a", "", "Groceries")
+
+    tag_ids = [json.loads(c.request.content)["tagIds"] for c in create.calls]
+    assert tag_ids == [["tag-old"], ["tag-new"]]
+
+
+@respx.mock
+def test_a_tag_made_in_the_web_ui_meanwhile_is_used_not_duplicated(settings):
+    groceries = {"id": "tag-g", "name": "Groceries"}
+    _tags_over_time([groceries], [groceries, {"id": "tag-t", "name": "tools"}])
+    tag_post = respx.post(f"{API}/tags")
+    create = respx.post(f"{API}/entities").mock(
+        return_value=httpx.Response(201, json={"id": "new"})
+    )
+    client = HomeboxClient(settings)
+
+    client.create_item("milk", 1, "a", "", "Groceries")
+    client.create_item("drill", 1, "a", "", "Tools")
+
+    assert not tag_post.called
+    assert json.loads(create.calls.last.request.content)["tagIds"] == ["tag-t"]
 
 
 @respx.mock

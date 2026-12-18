@@ -157,7 +157,7 @@ Since v0.26 Homebox has **one "entities" API** for items and places (`/api/v1/en
 
 - `POST /entities` can't set custom fields, so an item's unit (the custom text field `Unit`) is written by a follow-up `PUT`. If that `PUT` fails, the new item is deleted again.
 - **`PUT` replaces the whole entity and clears every field it omits.** It's only ever sent for an item just created. **Every quantity change uses `PATCH {id, quantity}`**, which touches nothing else, so notes or prices added in the web UI survive.
-- The category (Groceries, Tools, Clothes, Jewellery, Household, Other) is a tag, created on first use. Speech never depends on it.
+- The category (Groceries, Tools, Clothes, Jewellery, Household, Other) is a tag, created on first use. Speech never depends on it, and tags are never read for anything else. The tag list is read afresh for every new item, never remembered: Homebox refuses an item carrying a tag that was deleted in the web UI, so a remembered id would fail every new item in that category until the api restarted.
 - API keys (`hb_…`) expire after **30 days** unless created with an explicit `expiresAt`.
 - Every failure (unreachable, timeout, any HTTP error) is raised as `HomeboxUnavailable` and spoken as *"I can't reach the inventory right now."*
 
