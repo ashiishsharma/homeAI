@@ -5,7 +5,7 @@ A runbook, with no code, for running the **M1 Pro** (16-inch 2021 MacBook Pro, 1
 - **Ollama runs natively**, serving a local model on the LAN.
 - **The M1's own FreeLLMAPI** puts that model, and any cloud engine it offers, behind one OpenAI-compatible endpoint.
 
-Nothing here is tied to one consumer. Today the only consumer is the Home Box skill (`../homebox-alexa/`), which sets `LLM_URL`, `LLM_API_KEY` and `LLM_MODEL` from what this runbook produces.
+Nothing here is tied to one consumer. Today the only consumer is the Home Box AI integration skill (`../homebox-alexa/`), which sets `LLM_URL`, `LLM_API_KEY` and `LLM_MODEL` from what this runbook produces.
 
 The M1 stays at home permanently as a server. Real addresses and hostnames stay out of this file, because the repository is public. `<m1-lan-address>` below is its fixed LAN address.
 
@@ -104,7 +104,7 @@ In the dashboard, add a **custom provider** (*Keys → Custom provider*):
 
 **`FREEAPI_BLOCK_PRIVATE_PROVIDER_URLS` must be off** (unset or `false`) in FreeLLMAPI's environment. When it's on, FreeLLMAPI refuses provider URLs on private addresses, which is exactly what a local Ollama is.
 
-Then read the model's id as FreeLLMAPI names it. That exact string is what a consumer puts in its model setting (for Home Box, `LLM_MODEL`, typically `custom:qwen2.5:7b`):
+Then read the model's id as FreeLLMAPI names it. That exact string is what a consumer puts in its model setting (for Home Box AI integration, `LLM_MODEL`, typically `custom:qwen2.5:7b`):
 
 ```bash
 KEY=<the unified key>

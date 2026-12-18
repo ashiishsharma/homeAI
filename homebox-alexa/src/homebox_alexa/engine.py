@@ -1,4 +1,4 @@
-"""The inventory rules: what Home Box does with the items a sentence names.
+"""The inventory rules: what Home Box AI integration does with the items a sentence names.
 
 This is the api side's whole job. The model only reads sentences; every
 decision -- defaults, unit conversion, duplicates, which question to ask,

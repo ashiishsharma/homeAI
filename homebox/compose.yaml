@@ -1,6 +1,6 @@
 name: homebox
 
-# Homebox, the household inventory that Home Box (../homebox-alexa) reads and
+# Homebox, the household inventory that Home Box AI integration (../homebox-alexa) reads and
 # writes. A standalone stack, because it holds the only data in this setup
 # that can't be rebuilt: it outlives any one consumer, and backup.sh copies
 # its volume to the USB disk every night.

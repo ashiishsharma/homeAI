@@ -6,7 +6,7 @@ Ignore `.idea/` and its contents entirely.
 
 ## What This Is
 
-**Home Box**, an Alexa skill invoked as **"home box"**: a voice-run household inventory. You tell it what you put away and what you used up, and ask what's in a place or where something is. The records live in Homebox (`../homebox/`), a self-hosted inventory app, so they can also be browsed and fixed in its web UI. The design is `../docs/superpowers/specs/2026-12-12-home-box-design.md`.
+**Home Box AI integration**, an Alexa skill invoked as **"home box"**: a voice-run household inventory. You tell it what you put away and what you used up, and ask what's in a place or where something is. The records live in Homebox (`../homebox/`), a self-hosted inventory app, so they can also be browsed and fixed in its web UI. The design is `../docs/superpowers/specs/2026-12-12-home-box-design.md`.
 
 Alexa does speech-to-text and text-to-speech. **A language model reads add and use-up sentences** and turns them into structured items. It's reached through the M1 Pro's FreeLLMAPI. That's the local Ollama model by default, but any FreeLLMAPI engine can be chosen, including cloud ones, and FreeLLMAPI may fall back to one. Listing, finding and undo never touch the model.
 
@@ -16,8 +16,8 @@ It shares nothing with `../llm/` or `../advanced-home-ai/`. A few files were **c
 
 - **The dev Mac**: this checkout. Local venvs use `python3.14`; the containers run 3.11; `requires-python` is `>=3.10`.
 - **The GL752VW** (Ubuntu): runs this stack and Homebox, next to openHAB, MediaCMS and that machine's own cloudflared tunnel.
-- **The M1 Pro** (macOS): runs Ollama natively and its own FreeLLMAPI, used only by Home Box. See `../mac-llm/README.md`.
-- **The ZBook**: the other two skills and their FreeLLMAPI. Home Box never uses anything there.
+- **The M1 Pro** (macOS): runs Ollama natively and its own FreeLLMAPI, used only by Home Box AI integration. See `../mac-llm/README.md`.
+- **The ZBook**: the other two skills and their FreeLLMAPI. Home Box AI integration never uses anything there.
 
 Real hostnames, IPs and tunnel names stay out of this repo. It's public.
 

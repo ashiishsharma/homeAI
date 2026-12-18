@@ -1,7 +1,7 @@
 [project]
 name = "homebox-alexa"
 version = "0.1.0"
-description = "Home Box: an Alexa skill that keeps a household inventory in Homebox"
+description = "Home Box AI integration: an Alexa skill that keeps a household inventory in Homebox"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.115",

@@ -1,6 +1,6 @@
 # homebox-alexa
 
-**Home Box**, an Alexa skill invoked as **"home box"**. It keeps a voice-run inventory of everything stored in the house (groceries, tools, clothes, jewellery) in a self-hosted [Homebox](../homebox/README.md).
+**Home Box AI integration**, an Alexa skill invoked as **"home box"**. It keeps a voice-run inventory of everything stored in the house (groceries, tools, clothes, jewellery) in a self-hosted [Homebox](../homebox/README.md).
 
 ```
 You:   Alexa, open home box.
@@ -20,7 +20,7 @@ It does four things:
 - listing a place ("what's in the fridge");
 - finding ("where is the drill", "how much rice is left").
 
-Everything saved is read back. "Undo that" takes back the last sentence. Items that run out stay in Homebox at quantity 0, so Home Box can say where they were.
+Everything saved is read back. "Undo that" takes back the last sentence. Items that run out stay in Homebox at quantity 0, so Home Box AI integration can say where they were.
 
 **Add and use-up sentences are read by a language model**, through the FreeLLMAPI on the M1 Pro. By default that's a local Ollama model, but `LLM_MODEL` can name any engine FreeLLMAPI offers, including cloud ones, and FreeLLMAPI may fall back to one. Listing, finding and undo never touch the model, so they keep working when it's down.
 

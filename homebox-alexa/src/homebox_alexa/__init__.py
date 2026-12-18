@@ -1,4 +1,4 @@
-"""Home Box: a voice-run household inventory on Homebox, through Alexa."""
+"""Home Box AI integration: a voice-run household inventory on Homebox, through Alexa."""
 
 __all__ = ["__version__"]
 

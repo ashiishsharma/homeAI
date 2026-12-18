@@ -1,6 +1,6 @@
 """OpenAI-compatible JSON client for the M1 Pro's FreeLLMAPI.
 
-One non-streaming request per sentence: Home Box needs a small JSON object,
+One non-streaming request per sentence: Home Box AI integration needs a small JSON object,
 not prose, so there is nothing to gain from streaming. The client reports
 either the reply's text or a failure with its reason, plus the two
 FreeLLMAPI headers that say which engine answered (``X-Routed-Via``) and

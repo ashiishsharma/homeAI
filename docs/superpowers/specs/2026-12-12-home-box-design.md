@@ -1,10 +1,10 @@
-# Home Box: a voice-run household inventory on Homebox
+# Home Box AI integration: a voice-run household inventory on Homebox
 
 Status: approved (2026-12-16). Stage 1 only. This plan file is the working copy, and the same text is posted at `homeAI/home-box-plan.md` and `docs/superpowers/specs/2026-12-12-home-box-design.md`. (The finished advanced-home-ai plan that used to be in this file is preserved in `homeAI/advanced-home-ai-plan.md`.)
 
 ## Why
 
-The goal of this repo is a household assistant ("keeping inventory of items and recalling them for the user is one part of the story"). Home Box is the inventory part, and it covers everything stored in the house: groceries, tools, clothes, jewellery, and so on. You tell Alexa what you bought and where you put it, tell it when something is used up, and ask what's in a place or where something is. The records live in [Homebox](https://github.com/sysadminsmedia/homebox), a self-hosted inventory app, so they can also be browsed and edited in its web UI.
+The goal of this repo is a household assistant ("keeping inventory of items and recalling them for the user is one part of the story"). Home Box AI integration is the inventory part, and it covers everything stored in the house: groceries, tools, clothes, jewellery, and so on. You tell Alexa what you bought and where you put it, tell it when something is used up, and ask what's in a place or where something is. The records live in [Homebox](https://github.com/sysadminsmedia/homebox), a self-hosted inventory app, so they can also be browsed and edited in its web UI.
 
 ## The four stories (yours)
 
@@ -33,20 +33,20 @@ The goal of this repo is a household assistant ("keeping inventory of items and 
 - Silent wrong saves: a misheard item stored without you hearing what was stored.
 - Duplicate clutter: "milk" stored as a new item every time it's bought.
 - A hard-wired model: switching between the local model and a cloud engine must never need a code change.
-- Coupling to the existing skills. Home Box must not depend on the ZBook, on `llm/` or on `advanced-home-ai/`, and must not touch openHAB or MediaCMS on its host.
+- Coupling to the existing skills. Home Box AI integration must not depend on the ZBook, on `llm/` or on `advanced-home-ai/`, and must not touch openHAB or MediaCMS on its host.
 
 ## Decisions already made
 
 | Decision | Made by |
 |---|---|
 | Homebox holds the data. homebox-companion is deferred to stage 2. | you |
-| **Home Box covers everything stored in the house**, not just groceries: groceries, tools, clothes and jewellery, in places like the kitchen rack, the refrigerator, almirahs and the attic. One set of rules applies to every item. | you |
-| When an item runs out it **stays in Homebox with quantity 0**. That lets Home Box say "you're out of milk; it was in the refrigerator", and a place listing can name what's run out. Partial use lowers the count. | you |
+| **Home Box AI integration covers everything stored in the house**, not just groceries: groceries, tools, clothes and jewellery, in places like the kitchen rack, the refrigerator, almirahs and the attic. One set of rules applies to every item. | you |
+| When an item runs out it **stays in Homebox with quantity 0**. That lets Home Box AI integration say "you're out of milk; it was in the refrigerator", and a place listing can name what's run out. Partial use lowers the count. | you |
 | Homebox and the skill run on the **GL752VW** (Ubuntu 22.04, i7-6700HQ, 16 GB, Docker). It already runs openHAB, MediaCMS and its own cloudflared tunnel. | you |
 | Sentences are understood by a model on the **M1 Pro** (16-inch 2021 MacBook Pro, 16 GB). It stays at home permanently as a server and runs Ollama natively. Ollama listens on the LAN. | you |
-| **Every Home Box model call goes through the M1 Pro's FreeLLMAPI**, which is already deployed and used only by Home Box. The local Ollama model is added to it as a custom provider. Going through FreeLLMAPI lets you test the same pipeline against cloud engines just by changing the model setting. advanced-home-ai stays on the ZBook's FreeLLMAPI, unchanged. | you |
+| **Every Home Box AI integration model call goes through the M1 Pro's FreeLLMAPI**, which is already deployed and used only by Home Box AI integration. The local Ollama model is added to it as a custom provider. Going through FreeLLMAPI lets you test the same pipeline against cloud engines just by changing the model setting. advanced-home-ai stays on the ZBook's FreeLLMAPI, unchanged. | you |
 | Cloud routing is acceptable. If FreeLLMAPI falls back, or a cloud model is chosen, the sentences go to that provider. No guards against it are built. | you |
-| **No backup model.** Home Box never uses the ZBook's Ollama or the ZBook's FreeLLMAPI. | you |
+| **No backup model.** Home Box AI integration never uses the ZBook's Ollama or the ZBook's FreeLLMAPI. | you |
 | **Build the pipeline now and measure timing later.** It is not a gate. | you |
 | **Units that don't match:** convert the ones that can be converted (grams ↔ kilos, ml ↔ litres). If no unit is said, assume the stored unit and read it back ("Rice is now 2 kilos"). Ask only on a real clash: "You have milk in packets. How many packets is a litre?" | you |
 | **Removing:** "finished", "out of", "remove", "gave away", "threw away" and "used up" set the quantity to 0. A stated amount ("used two eggs") subtracts that amount. With no amount ("used some rice", "used the milk"), a counted item loses 1, and an item stored by weight or volume gets "How much rice did you use?" | you |
@@ -73,7 +73,7 @@ Echo Dot ─► Alexa cloud ─► Cloudflare ─► cloudflared (GL752VW, exist
                          homebox-alexa  (GL752VW, Docker: api ─► Redis queue ─► worker)
                               │ api: rules + Homebox     │ worker: model calls only
                               ▼                          ▼
-                         Homebox (GL752VW, Docker)   FreeLLMAPI on the M1 Pro (LAN, port 3001, Home Box only)
+                         Homebox (GL752VW, Docker)   FreeLLMAPI on the M1 Pro (LAN, port 3001, Home Box AI integration only)
                                                           │  model = LLM_MODEL (default: the local Ollama model)
                                                           ▼
                                                      Ollama on the M1 Pro (native macOS, listens on the LAN)
@@ -90,15 +90,15 @@ New directories in this repo, each an independent subproject as the root `CLAUDE
   - It's a fresh project. The Alexa security plumbing is copied once from `advanced-home-ai/`, and nothing is imported from it. That plumbing is the path token, Amazon's signature and timestamp checks, the skill-ID check and `--no-access-log`.
   - Its OpenAI-format client can reuse the streaming-free parts of `advanced-home-ai/src/advanced_home_ai/llm_client.py` as a starting point, again copied rather than imported.
   - **It uses the same asynchronous design as `llm/` and `advanced-home-ai/`:** an `api`, a Redis queue and exactly one `worker`, as three services in one compose project. `jobs.py`, `worker.py`, `deadline.py` and `progressive.py`, plus the deferral and "continue" parts of `skill.py`, are copied once from `advanced-home-ai/` and adapted. Nothing is imported. See "Asynchronous turns" below.
-- **`mac-llm/`**: a runbook only, for the M1 Pro. It covers installing Ollama natively with `OLLAMA_HOST=0.0.0.0` and the model kept loaded, then registering it in the M1's FreeLLMAPI as a custom provider. It isn't tied to Home Box.
+- **`mac-llm/`**: a runbook only, for the M1 Pro. It covers installing Ollama natively with `OLLAMA_HOST=0.0.0.0` and the model kept loaded, then registering it in the M1's FreeLLMAPI as a custom provider. It isn't tied to Home Box AI integration.
 
 The names are deliberate: `homebox/` is the third-party app and `homebox-alexa/` is our skill.
 
 The root `CLAUDE.md` gets layout rows for the three new directories. Its "Two Machines" section becomes four machines, with no real hostnames or addresses:
 - the dev Mac;
 - the ZBook: the existing skills and its FreeLLMAPI;
-- the GL752VW: Homebox and Home Box;
-- the M1 Pro: its own FreeLLMAPI, plus Ollama serving Home Box's model.
+- the GL752VW: Homebox and Home Box AI integration;
+- the M1 Pro: its own FreeLLMAPI, plus Ollama serving Home Box AI integration's model.
 
 Real hostnames, tunnel names and IPs go only in the untracked runbook and in memory, because the repo is public.
 
@@ -136,7 +136,7 @@ Alexa: Saved one kilo of rice, in the pantry. What else?
 You:   That's all.
 Alexa: Saved three items. Bye.
 ```
-- After each save, Home Box asks for the next item, so plain answers work without opening words.
+- After each save, Home Box AI integration asks for the next item, so plain answers work without opening words.
 - "That's all", "nothing", "no" and "done" end the session with a count.
 - Stop and cancel work even when heard as free text, as in `advanced-home-ai`.
 - If no place was said, it asks for one. "Same place" reuses the last place.
@@ -149,7 +149,7 @@ Alexa: Saved three items. Bye.
 - If the item exists in more than one place, it asks which.
 - With no amount said ("used some rice"), a counted item loses 1, and an item stored by weight or volume gets "How much rice did you use?"
 
-**Undo:** "undo that" or "that's wrong" reverts everything the last turn saved: quantities go back, items and places created in that turn are deleted, and Home Box says what it reverted. It works only within the same session, and only one step back. It's recognised both as its own intent and when heard as free text while Home Box is waiting for an answer.
+**Undo:** "undo that" or "that's wrong" reverts everything the last turn saved: quantities go back, items and places created in that turn are deleted, and Home Box AI integration says what it reverted. It works only within the same session, and only one step back. It's recognised both as its own intent and when heard as free text while Home Box AI integration is waiting for an answer.
 
 **Listing:** "In the refrigerator: six eggs, two packets of milk, and butter. You've run out of paneer." Child places are included, so "kitchen" covers "kitchen › refrigerator".
 
@@ -171,7 +171,7 @@ Alexa: Saved three items. Bye.
 - **A spoken unit** ("litres", "packets", "kilo") goes in a Homebox custom text field, `Unit`, and is read back with the item. No unit means a plain count.
 - **Item matching** for using up, finding and duplicates can't rely on Homebox's search, which needs every word to match and isn't fuzzy. A household inventory is small (hundreds of items at most), so the skill fetches items and places and matches them itself. Matching ignores case, articles and simple plurals, so "the eggs" matches "Egg".
 - **Run-out items** stay at quantity 0, as you decided. Homebox's archive flag is not used, because archived items vanish from search.
-- **Category tag** *(my call)*. The model also picks one category from a short fixed list: Groceries, Tools, Clothes, Jewellery, Household, Other. Home Box saves it as a Homebox tag, so the web UI can filter "all my tools". Speech doesn't depend on it, and a wrong category is harmless.
+- **Category tag** *(my call)*. The model also picks one category from a short fixed list: Groceries, Tools, Clothes, Jewellery, Household, Other. Home Box AI integration saves it as a Homebox tag, so the web UI can filter "all my tools". Speech doesn't depend on it, and a wrong category is harmless.
 
 ## Understanding sentences
 
@@ -179,10 +179,10 @@ Alexa: Saved three items. Bye.
 - **The model is a setting, `LLM_MODEL`.**
   - It defaults to the local Ollama model's FreeLLMAPI id, for example `custom:qwen2.5:7b`. Use the exact id FreeLLMAPI lists in `/v1/models`.
   - To test a cloud engine, change `LLM_MODEL` to any FreeLLMAPI id (a fixed cloud model, `auto:fast`, and so on) and restart. No code changes.
-- **Home Box logs `X-Routed-Via` for every call**, so the logs show which engine answered each sentence while you test.
+- **Home Box AI integration logs `X-Routed-Via` for every call**, so the logs show which engine answered each sentence while you test.
 - **Requesting JSON:**
   - The reply is requested with `response_format: {"type": "json_schema", ...}` and `temperature: 0`. FreeLLMAPI passes both through.
-  - Not every cloud engine honours a JSON schema, so Home Box also validates the parsed reply against its own schema. Anything that doesn't fit counts as "couldn't work that out".
+  - Not every cloud engine honours a JSON schema, so Home Box AI integration also validates the parsed reply against its own schema. Anything that doesn't fit counts as "couldn't work that out".
   - The schema is a list of items, each with these fields:
     - `name`;
     - `quantity`: null when no amount was said;
@@ -191,7 +191,7 @@ Alexa: Saved three items. Bye.
     - `category`;
     - for removals only, `all`: true for "finished", "gave away" and the like.
 
-    Unknown text values come back as empty strings. Home Box, not the model, applies the decided rules: the defaults, unit conversion, and when to ask.
+    Unknown text values come back as empty strings. Home Box AI integration, not the model, applies the decided rules: the defaults, unit conversion, and when to ask.
 - Only add and use-up sentences are sent. Listing and finding never touch the model, so they keep working when the M1 Pro is off.
 - **Place names:**
   - The model is told the household's existing place names, so it can map "fridge" to "Refrigerator" itself.
@@ -229,9 +229,9 @@ Alexa: Saved two packets of milk and six eggs, in the refrigerator. What else di
   - The client passes `socket_timeout=None` explicitly. `advanced-home-ai/CLAUDE.md` explains why: redis-py's 5 s default kills every blocking read.
 - Turns that wait for "continue" don't elicit a slot. Turns that wait for the next item do.
 
-**One deliberate difference: a new sentence never replaces a pending one** *(my call)*. In `advanced-home-ai`, a new question discards the pending one, and losing a stale answer there is harmless. Here, the pending job is something you bought, and discarding it would lose that item without telling you, which is one of the anti-goals. So if you say a new add or remove sentence while one is still pending, Home Box answers "I'm still working on your last one. Say continue first." You then repeat the new sentence. Listing, finding and undo still answer straight away, because they don't use the queue.
+**One deliberate difference: a new sentence never replaces a pending one** *(my call)*. In `advanced-home-ai`, a new question discards the pending one, and losing a stale answer there is harmless. Here, the pending job is something you bought, and discarding it would lose that item without telling you, which is one of the anti-goals. So if you say a new add or remove sentence while one is still pending, Home Box AI integration answers "I'm still working on your last one. Say continue first." You then repeat the new sentence. Listing, finding and undo still answer straight away, because they don't use the queue.
 
-**Walking away mid-sentence** *(your decision, 2026-12-16)*. A session can end without Home Box ending it while a sentence is still unsaved: its parse job is pending, or a question about it is unanswered, and nobody answers the reprompt. Alexa then sends a session-ended request carrying the session state, and Home Box keeps a short note in Redis under the Alexa user id, for a day. The next "open home box" starts with "Your last one wasn't saved: *the sentence*."
+**Walking away mid-sentence** *(your decision, 2026-12-16)*. A session can end without Home Box AI integration ending it while a sentence is still unsaved: its parse job is pending, or a question about it is unanswered, and nobody answers the reprompt. Alexa then sends a session-ended request carrying the session state, and Home Box AI integration keeps a short note in Redis under the Alexa user id, for a day. The next "open home box" starts with "Your last one wasn't saved: *the sentence*."
 - Within ten minutes (`RESULT_TTL_S`) it can be finished. A question is asked again. A pending job gets "Should I finish it?": yes or continue finishes it, with the usual read-back, and no leaves it out.
 - After that, or if the model never answered, it adds "If you still want it, say it again."
 

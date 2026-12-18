@@ -29,11 +29,11 @@ openHAB normally holds 8080 and 8443, and MediaCMS holds 80. If 8082 or 3100 is 
 
 ## 2. Bring Up Homebox First
 
-Follow `../../homebox/README.md`: start the stack, create the household account, turn registration off, and **create your places** in the web UI (Kitchen › Refrigerator, Kitchen › Pantry, Bedroom › Almirah, Attic, and so on). Home Box never creates a place on its own; it asks before adding one you name that doesn't exist.
+Follow `../../homebox/README.md`: start the stack, create the household account, turn registration off, and **create your places** in the web UI (Kitchen › Refrigerator, Kitchen › Pantry, Bedroom › Almirah, Attic, and so on). Home Box AI integration never creates a place on its own; it asks before adding one you name that doesn't exist.
 
 ## 3. Create the Homebox API Key
 
-Home Box authenticates with an `hb_…` API key. Keys expire after **30 days** unless created with an explicit `expiresAt`, so create it with a far-future one. If your Homebox's profile page offers API keys, creating one there with that expiry is equivalent. Otherwise, from the GL752VW:
+Home Box AI integration authenticates with an `hb_…` API key. Keys expire after **30 days** unless created with an explicit `expiresAt`, so create it with a far-future one. If your Homebox's profile page offers API keys, creating one there with that expiry is equivalent. Otherwise, from the GL752VW:
 
 ```bash
 read -rp 'Homebox email: ' HB_USER; read -rsp 'Homebox password: ' HB_PASS; echo
@@ -191,7 +191,7 @@ curl -s -o /dev/null -w 'parse closed: %{http_code}\n' -X POST -d '{}' https://h
 
 **The 400 is the success signal.** The tunnel reached the service and the token was accepted, then Amazon signature verification rejected the unsigned body.
 
-**A 422 on the third line means `/parse` is on the internet.** The request reached Home Box, which accepted the token and rejected the empty body, so the `path` rule isn't in effect. Close it before going on. Use the real token for this check, as above: with a wrong one, Home Box answers 404 itself, which looks the same as Cloudflare's 404. Two usual causes:
+**A 422 on the third line means `/parse` is on the internet.** The request reached Home Box AI integration, which accepted the token and rejected the empty body, so the `path` rule isn't in effect. Close it before going on. Use the real token for this check, as above: with a wrong one, Home Box AI integration answers 404 itself, which looks the same as Cloudflare's 404. Two usual causes:
 
 - **The tunnel is managed from the Cloudflare dashboard.** `docker inspect <cloudflared> --format '{{json .Config.Cmd}}'` shows `--token`, or the container has a `TUNNEL_TOKEN` variable. A dashboard-managed tunnel ignores any `config.yml`, and its hostnames are added in the dashboard, not with `tunnel route dns`. Go to Zero Trust → Networks → Tunnels → the tunnel → Configure → Public Hostname, edit this skill's hostname, and set **Path** to `^/alexa/[A-Za-z0-9_-]+$`. It applies without a restart.
 - **The rule in `config.yml` lost its `path` line**, or another rule above it matches the same hostname without one (a second entry, or a `*.<domain>` wildcard). Fix it and restart cloudflared.

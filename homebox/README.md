@@ -1,6 +1,6 @@
 # homebox
 
-A standalone [Homebox](https://github.com/sysadminsmedia/homebox) stack: the self-hosted inventory that the **Home Box** Alexa skill (`../homebox-alexa/`) reads and writes. Its web UI is where places are set up and mistakes are fixed.
+A standalone [Homebox](https://github.com/sysadminsmedia/homebox) stack: the self-hosted inventory that the **Home Box AI integration** Alexa skill (`../homebox-alexa/`) reads and writes. Its web UI is where places are set up and mistakes are fixed.
 
 It runs on the **GL752VW**, published on port **3100**, and is reachable **on the LAN only**. It's never routed through a tunnel in stage 1. **This is the first data in the setup that can't be rebuilt**, so the nightly backup below isn't optional.
 
@@ -40,7 +40,7 @@ Create the household's places in the web UI as **locations**. They nest, for exa
 - Guest room › Almirah
 - Attic
 
-Home Box matches what you say against these names. "Fridge" finds Refrigerator, and "kitchen" covers everything inside it. Two places sharing a name (the two almirahs) get a which-one question. Home Box never creates a place on its own; it asks before adding one you name that doesn't exist.
+Home Box AI integration matches what you say against these names. "Fridge" finds Refrigerator, and "kitchen" covers everything inside it. Two places sharing a name (the two almirahs) get a which-one question. Home Box AI integration never creates a place on its own; it asks before adding one you name that doesn't exist.
 
 ## The Skill's API Key
 
@@ -68,7 +68,7 @@ curl -s -X DELETE http://localhost:3100/api/v1/users/self/api-keys/<id> -H "Auth
 unset HB_PASS SESSION
 ```
 
-**Renew before it expires.** When the key lapses, every Home Box turn says "I can't reach the inventory right now". To rotate:
+**Renew before it expires.** When the key lapses, every Home Box AI integration turn says "I can't reach the inventory right now". To rotate:
 
 1. create a new key;
 2. put it in `../homebox-alexa/.env` and run `docker compose up -d` there;
@@ -138,4 +138,4 @@ If the chained command prints nothing and Homebox still shows the old data, one 
 1. Read the release notes for every version between the pinned tag and the new one, looking for API changes. `homebox-alexa/src/homebox_alexa/homebox.py` depends on the entities API's exact shape. v0.26, for example, replaced `/items` and `/locations` with `/entities`.
 2. Run `backup.sh` by hand.
 3. Bump the tag in `compose.yaml` and run `docker compose up -d`.
-4. Check Home Box still lists a place and finds an item, by voice or with `curl /parse` and a find.
+4. Check Home Box AI integration still lists a place and finds an item, by voice or with `curl /parse` and a find.
