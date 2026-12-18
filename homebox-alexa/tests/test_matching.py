@@ -1,5 +1,6 @@
 import pytest
 
+from homebox_alexa.engine import choose
 from homebox_alexa.matching import (
     descendants,
     find_items,
@@ -71,6 +72,76 @@ def test_place_phrase():
     assert place_phrase(by_id["fridge"], PLACES) == "the refrigerator"
     assert place_phrase(by_id["bed-almirah"], PLACES) == "the bedroom almirah"
     assert place_phrase(by_id["attic"], PLACES) == "the attic"
+
+
+def _named(store_name: str) -> list[Place]:
+    """A household named the way people name places in Homebox's web UI:
+    camel case or not, and a longer name holding a shorter one."""
+    return [
+        Place("kitchen", "Kitchen", None),
+        Place("open", "OpenAlmirah", "kitchen"),
+        Place("kit-attic", "Attic", "kitchen"),
+        Place("store", store_name, None),
+        Place("store-almirah", "Almirah", "store"),
+        Place("store-attic", "Attic", "store"),
+        Place("bedroom", "Bedroom", None),
+        Place("bed-almirah", "Almirah", "bedroom"),
+        Place("bath", "Bathroom", None),
+    ]
+
+
+@pytest.mark.parametrize("store_name", ["StoreRoom", "Store Room", "Storeroom", "store room"])
+@pytest.mark.parametrize(
+    "spoken, expected",
+    [
+        ("store room", ["store"]),
+        ("the storeroom", ["store"]),
+        ("StoreRoom", ["store"]),
+        ("in the store rooms", ["store"]),
+        ("store room almirah", ["store-almirah"]),
+        ("the storeroom almirah", ["store-almirah"]),
+        ("StoreRoom Almirah", ["store-almirah"]),
+        ("the almirah in the store room", ["store-almirah"]),
+        ("store room attic", ["store-attic"]),
+        ("open almirah", ["open"]),
+        ("OpenAlmirah", ["open"]),
+        ("the almirah", ["bed-almirah", "store-almirah"]),
+        ("bath room", ["bath"]),
+        ("bathroom", ["bath"]),
+        ("attic", ["kit-attic", "store-attic"]),
+    ],
+)
+def test_a_place_matches_however_its_name_is_written(store_name, spoken, expected):
+    assert _ids(match_places(spoken, _named(store_name))) == expected
+
+
+def test_a_shorter_name_said_apart_from_a_longer_one_still_counts():
+    places = _named("StoreRoom")
+
+    assert _ids(match_places("the almirah, not the open almirah", places)) == [
+        "bed-almirah",
+        "open",
+        "store-almirah",
+    ]
+
+
+@pytest.mark.parametrize("store_name", ["StoreRoom", "Store Room", "store room"])
+def test_a_place_is_said_as_words_however_its_name_is_written(store_name):
+    places = _named(store_name)
+    by_id = {p.id: p for p in places}
+
+    assert place_phrase(by_id["store"], places) == "the store room"
+    assert place_phrase(by_id["store-almirah"], places) == "the store room almirah"
+    assert place_phrase(by_id["store-attic"], places) == "the store room attic"
+    assert place_phrase(by_id["open"], places) == "the open almirah"
+
+
+@pytest.mark.parametrize("offered_store", ["the store room attic", "the storeroom attic"])
+@pytest.mark.parametrize("said", ["the store room one", "the storeroom one", "store room"])
+def test_a_which_one_answer_matches_however_it_is_written(offered_store, said):
+    options = [("bed", "the bedroom attic"), ("kit", "the kitchen attic"), ("store", offered_store)]
+
+    assert choose(said, options) == "store"
 
 
 def test_descendants():

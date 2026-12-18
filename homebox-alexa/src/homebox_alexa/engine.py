@@ -24,6 +24,7 @@ from .matching import (
     find_items,
     match_places,
     normalise,
+    phrase_keys,
     place_phrase,
     place_words,
     same_name,
@@ -224,7 +225,8 @@ def choose(said: str, options: list[tuple[str, str]]) -> str | None:
     ``options`` pairs each id with how it was offered ("the bedroom
     almirah"). An ordinal ("the second one") picks by position; otherwise
     the option sharing the most words with the answer wins, if it is the
-    only one that does.
+    only one that does. Words run together count as the same words, so
+    "the storeroom one" picks "the store room attic".
     """
     said_words = split_words(said)
     for word in said_words:
@@ -233,11 +235,10 @@ def choose(said: str, options: list[tuple[str, str]]) -> str | None:
     if "last" in said_words and options:
         return options[-1][0]
 
-    answer = set(normalise(said).split())
+    answer = phrase_keys(said)
     scores = []
     for option_id, phrase in options:
-        offered = set(normalise(phrase).split())
-        scores.append((len(answer & offered), option_id))
+        scores.append((len(answer & phrase_keys(phrase)), option_id))
     best = max((score for score, _ in scores), default=0)
     winners = [option_id for score, option_id in scores if score == best]
     if best > 0 and len(winners) == 1:

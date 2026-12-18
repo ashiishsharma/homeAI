@@ -5,6 +5,7 @@ skill fetches the (small) household inventory and matches it here. Matching
 ignores case, articles and simple plurals, so "the eggs" matches "Egg".
 """
 
+import itertools
 import re
 
 from .records import Item, Place
@@ -55,14 +56,44 @@ def find_items(spoken: str, items: list[Item]) -> list[Item]:
     return found
 
 
-def _place_text(spoken: str) -> str:
-    words = [_SYNONYMS.get(w, w) for w in split_words(spoken)]
-    return " " + normalise(" ".join(words)) + " "
+# A word boundary inside a camel-case name: "StoreRoom", "OpenAlmirah".
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
-def _contains(text: str, name: str) -> bool:
-    key = normalise(name)
-    return bool(key) and f" {key} " in text
+def _place_tokens(text: str) -> list[str]:
+    """The words of a place phrase or name: camel case split ("StoreRoom" is
+    "store room"), "fridge" read as "refrigerator", articles dropped."""
+    words = split_words(_CAMEL.sub(" ", text))
+    return [_SYNONYMS.get(w, w) for w in words if w not in _STOPWORDS]
+
+
+def _place_key(name: str) -> str:
+    return " ".join(_key(w) for w in _place_tokens(name))
+
+
+def _spans(tokens: list[str], name: str) -> list[tuple[int, int]]:
+    """Where a place's name is said among the tokens, as (start, end).
+
+    Word for word, or with the spaces in it said differently: "storeroom"
+    is "Store Room", "bath room" is "Bathroom". Simple plurals don't matter
+    either way.
+    """
+    words = _place_tokens(name)
+    if not words:
+        return []
+    keys = [_key(w) for w in words]
+    squashed = _key("".join(words))
+    found = []
+    for start in range(len(tokens)):
+        for end in range(start + 1, len(tokens) + 1):
+            run = tokens[start:end]
+            if [_key(t) for t in run] == keys or _key("".join(run)) == squashed:
+                found.append((start, end))
+    return found
+
+
+def _inside(span: tuple[int, int], other: tuple[int, int]) -> bool:
+    return other[0] <= span[0] and span[1] <= other[1] and span != other
 
 
 def _ancestors(place: Place, by_id: dict[str, Place]) -> list[Place]:
@@ -77,29 +108,52 @@ def _ancestors(place: Place, by_id: dict[str, Place]) -> list[Place]:
 def match_places(spoken: str, places: list[Place]) -> list[Place]:
     """The places a spoken phrase most plausibly means.
 
-    1. "fridge" means "refrigerator".
+    1. "fridge" means "refrigerator", and a name matches however its words
+       are run together or split: "StoreRoom", "Store Room" and "storeroom"
+       are one name.
     2. Candidates are places whose name appears in the phrase as whole words,
        so filler ("I put them in the fridge") doesn't matter.
-    3. A candidate that is an ancestor of another candidate is dropped:
+    3. A name said only as part of a longer name that was said is that
+       longer name: "open almirah" is the open almirah, not an almirah.
+    4. A candidate that is an ancestor of another candidate is dropped:
        "kitchen rack" means the rack, not the kitchen.
-    4. Each remaining candidate scores one point for every ancestor also
+    5. Each remaining candidate scores one point for every ancestor also
        named ("bedroom almirah"), and the top scorers win. Two places left
        means the phrase is ambiguous.
     """
-    text = _place_text(spoken)
+    tokens = _place_tokens(spoken)
     by_id = {place.id: place for place in places}
-    candidates = [place for place in places if _contains(text, place.name)]
+    spans = {place.id: _spans(tokens, place.name) for place in places}
+    candidates = [place for place in places if spans[place.id]]
     if not candidates:
         return []
+
+    def only_inside_longer(place: Place) -> bool:
+        others = [s for c in candidates if c.id != place.id for s in spans[c.id]]
+        return all(any(_inside(s, o) for o in others) for s in spans[place.id])
+
+    candidates = [c for c in candidates if not only_inside_longer(c)]
 
     ancestor_ids = {a.id for c in candidates for a in _ancestors(c, by_id)}
     candidates = [c for c in candidates if c.id not in ancestor_ids]
 
     def score(place: Place) -> int:
-        return sum(1 for a in _ancestors(place, by_id) if _contains(text, a.name))
+        return sum(1 for a in _ancestors(place, by_id) if spans[a.id])
 
     best = max(score(c) for c in candidates)
     return [c for c in candidates if score(c) == best]
+
+
+def phrase_keys(text: str) -> set[str]:
+    """The matching keys of a phrase's words, and of each pair of words run
+    together, so "the storeroom one" and "the store room attic" share one."""
+    words = _place_tokens(text)
+    return {_key(w) for w in words} | {_key(a + b) for a, b in itertools.pairwise(words)}
+
+
+def _spoken(name: str) -> str:
+    """A place's name as Alexa should say it: "StoreRoom" is "store room"."""
+    return _CAMEL.sub(" ", name).lower()
 
 
 def place_phrase(place: Place, places: list[Place]) -> str:
@@ -107,24 +161,24 @@ def place_phrase(place: Place, places: list[Place]) -> str:
 
     Parents are added until no other place reads the same: two "Top shelf"
     places in two "Almirah" places are "the bedroom almirah top shelf" and
-    "the guest room almirah top shelf".
+    "the guest room almirah top shelf". A camel-case name is said as words.
     """
     by_id = {p.id: p for p in places}
-    key = normalise(place.name)
-    words = [place.name.lower()]
+    key = _place_key(place.name)
+    words = [_spoken(place.name)]
     # Each other place with the same name, walked up in step with this one.
-    rivals = [p for p in places if p.id != place.id and normalise(p.name) == key]
+    rivals = [p for p in places if p.id != place.id and _place_key(p.name) == key]
     current = place
     while rivals:
         parent = by_id.get(current.parent_id) if current.parent_id else None
         if parent is None:
             break
-        words.insert(0, parent.name.lower())
-        parent_key = normalise(parent.name)
+        words.insert(0, _spoken(parent.name))
+        parent_key = _place_key(parent.name)
         rivals = [
             by_id[r.parent_id]
             for r in rivals
-            if r.parent_id in by_id and normalise(by_id[r.parent_id].name) == parent_key
+            if r.parent_id in by_id and _place_key(by_id[r.parent_id].name) == parent_key
         ]
         current = parent
     return "the " + " ".join(words)

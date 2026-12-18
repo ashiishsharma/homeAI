@@ -78,6 +78,7 @@ The job carries the sentence, what was just asked, and the household's place and
 - **Run-out items stay at quantity 0.** Homebox's archive flag is never used, because archived items vanish from search. Finding them says "There's no milk left. It was in the refrigerator."
 - **Places are never created without a yes.** An unknown place gets "Should I add it?". A shared name ("Almirah" under both bedrooms) gets a which-one question.
 - **Matching is done here, not by Homebox's search**, which needs every word to match and isn't fuzzy. The household is small, so the api fetches items and places and matches them itself, ignoring case, articles and simple plurals.
+- **A place matches however its name is written** in the web UI (`matching.match_places`). Camel case is split ("StoreRoom" is "store room"), and spaces don't matter either way ("storeroom", "bath room"), because Alexa's transcript and the name a person typed often disagree. A name said only as part of a longer name that was said is the longer one ("open almirah" is the OpenAlmirah, not an almirah). Places are spoken as words ("the store room almirah"), and which-one answers match the same way (`engine.choose`).
 - **Numbers are written as digits in speech** ("Saved 2 packets of milk"); Alexa reads them as words. `speech.number` rounds float noise away.
 
 ## What Runs Where

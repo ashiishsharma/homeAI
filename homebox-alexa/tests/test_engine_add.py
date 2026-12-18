@@ -142,6 +142,22 @@ def test_unclear_which_answer_asks_again(hb):
     assert hb.writes == []
 
 
+def test_a_camel_case_place_is_found_and_said_as_words(hb):
+    hb.add_place("StoreRoom", id_="store")
+    hb.add_place("Almirah", "store", id_="store-almirah")
+    engine = Engine(hb)
+
+    saved = engine.add([item("ghee", 1, "jar", place="the storeroom")], None)
+    asked = engine.add([item("saree", 1, place="almirah", category="Clothes")], None)
+    answered = engine.answer(roundtrip(asked.question), "the store room one", None)
+
+    assert saved.speech == "Saved 1 jar of ghee, in the store room."
+    assert hb.item_named("ghee", "store")
+    assert "the store room almirah" in asked.speech
+    assert answered.question is None
+    assert hb.item_named("saree", "store-almirah")
+
+
 def test_unknown_place_asks_before_creating(hb):
     out = Engine(hb).add([item("suitcase", 1, place="the loft", category="Household")], None)
 
