@@ -3,8 +3,8 @@
 Each case says what a sentence should be read as, given what was just
 asked. The check sends it through the same queue and worker as a turn and
 compares the reading's intents, so a model or prompt change that breaks a
-way of putting things shows up before anyone says it to the Echo. It never
-writes to Homebox.
+way of putting things shows up before anyone says it to the Echo. Under each
+mismatch it prints the reading itself. It never writes to Homebox.
 
 Run it inside the api container, where the token and port are known::
 
@@ -19,6 +19,7 @@ nothing. ``asked`` may be empty. Blank lines and lines starting with ``#``
 are skipped.
 """
 
+import json
 import sys
 from dataclasses import dataclass
 
@@ -63,15 +64,16 @@ def intents_of(reading: dict, asked: str) -> list[str]:
     return intents + [str(r.get("intent")) for r in reading.get("requests") or []]
 
 
-def _read(client: httpx.Client, url: str, case: Case) -> list[str] | str:
-    """The intents the model read, or why there are none."""
+def _read(client: httpx.Client, url: str, case: Case) -> tuple[list[str] | str, dict | None]:
+    """The intents the model read, or why there are none, and the reading itself."""
     response = client.post(url, json={"utterance": case.sentence, "asked": case.asked})
     if response.status_code != 200:
-        return f"failed(HTTP {response.status_code})"
+        return f"failed(HTTP {response.status_code})", None
     body = response.json()
     if not body.get("ok"):
-        return f"failed({body.get('reason') or 'unknown'})"
-    return intents_of(body.get("reading") or {}, case.asked)
+        return f"failed({body.get('reason') or 'unknown'})", None
+    reading = body.get("reading") or {}
+    return intents_of(reading, case.asked), reading
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -86,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     passed = 0
     with httpx.Client(timeout=settings.lan_wait_s + 5) as client:
         for case in cases:
-            got = _read(client, url, case)
+            got, reading = _read(client, url, case)
             if got == case.expected:
                 passed += 1
                 print(f"ok: {case.sentence}", flush=True)
@@ -94,6 +96,9 @@ def main(argv: list[str] | None = None) -> int:
                 shown = got if isinstance(got, str) else ",".join(got) or "nothing"
                 expected = ",".join(case.expected)
                 print(f"MISMATCH expected={expected} got={shown} : {case.sentence}", flush=True)
+                if reading is not None:
+                    # What the model read, whole: a miss needs it to be understood.
+                    print(f"  read: {json.dumps(reading)}", flush=True)
     print(f"{passed}/{len(cases)} as expected")
     return 0 if passed == len(cases) else 1
 

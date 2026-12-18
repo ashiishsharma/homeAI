@@ -79,8 +79,8 @@ REPROMPT = "What did you put away, use up, or want to find?"
 NEXT_ADD = "What else did you buy?"
 NEXT_REMOVE = "What else did you use up?"
 ANYTHING_ELSE = "Anything else?"
-# What a listening turn asks when no follow-up question waits. The model is
-# told these by name, so it never reads a reply to one as an answer.
+# What a listening turn asks when no follow-up question waits; a reply to
+# one is never an answer (the wording check scores it the same way).
 OPEN_QUESTIONS = (REPROMPT, NEXT_ADD, NEXT_REMOVE, ANYTHING_ELSE)
 NOT_SAVED = "Your last one wasn't saved."
 # Homebox went away partway through saving a sentence, and taking back what

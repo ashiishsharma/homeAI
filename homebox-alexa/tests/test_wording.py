@@ -121,7 +121,13 @@ def test_main_reports_each_case_and_fails_on_a_mismatch(token, monkeypatch, caps
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "ok: what all I have in my kitchen"
     assert out[1] == "MISMATCH expected=answer got=find : fridge"
-    assert out[2] == "MISMATCH expected=add got=failed(timeout) : I bought milk"
+    # What the model read, so a miss can be understood without a re-run.
+    assert json.loads(out[2].removeprefix("  read: ")) == {
+        "answer": "",
+        "places": [],
+        "requests": [{"intent": "find", "items": [], "target": ""}],
+    }
+    assert out[3] == "MISMATCH expected=add got=failed(timeout) : I bought milk"
     assert out[-1] == "1/3 as expected"
     sent = json.loads(route.calls[1].request.content)
     assert sent == {"utterance": "fridge", "asked": "Where are you keeping the milk?"}

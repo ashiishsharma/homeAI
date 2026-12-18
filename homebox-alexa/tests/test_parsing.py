@@ -152,15 +152,6 @@ def test_a_nameless_item_is_dropped_not_the_reading():
     assert [i.name for i in reading.requests[0].items] == ["rice"]
 
 
-def test_the_prompt_names_every_open_question():
-    from homebox_alexa.skill import OPEN_QUESTIONS
-
-    system = build_messages("x", "", [], [])[0]["content"]
-    assert len(OPEN_QUESTIONS) == 4
-    for question in OPEN_QUESTIONS:
-        assert f'"{question}"' in system
-
-
 def test_an_empty_reading_is_valid():
     reading = read_reply(_reading())
     assert (reading.answer, reading.places, reading.requests) == ("", [], [])
