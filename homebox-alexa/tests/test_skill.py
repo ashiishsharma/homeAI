@@ -967,6 +967,118 @@ def test_an_adds_target_naming_its_own_item_is_not_a_place(session, store, hb):
     assert hb.writes == []
 
 
+def _asked_where_then(session, store):
+    with_worker(
+        store,
+        add(item("old fan", 1, place="shed", category="Household")),
+        lambda: session.answer("I put the old fan in the shed"),
+    )
+    turn = session.answer("no")
+    assert turn.speech == "Where should the old fan go, then?"
+
+
+@pytest.mark.parametrize(
+    "reading_of",
+    [
+        # Seen on the Echo: the same question back, silently, every time.
+        reading(places=[("fan", "Attic")]),
+        reading(request("add", item("old fan", 1, place="attic"))),
+        reading(request("add", item("old fan", 1), target="attic")),
+        reading(),
+    ],
+)
+def test_a_where_answer_the_model_misshapes_is_read_from_the_words(session, store, hb, reading_of):
+    _asked_where_then(session, store)
+    turn, _ = with_worker(store, reading_of, lambda: session.answer("the attic"))
+    assert turn.speech == f"Saved 1 old fan, in the attic. {NEXT_ADD}"
+    assert hb.item_named("old fan", "attic") is not None
+
+
+def test_a_where_answer_read_from_the_words_can_ask_which(session, store, hb):
+    _asked_where_then(session, store)
+    turn, _ = with_worker(store, reading(), lambda: session.answer("the almirah"))
+    assert turn.speech == "The bedroom almirah or the guest room almirah?"
+
+
+def test_a_where_answer_read_from_the_words_never_makes_a_place(session, store, hb):
+    _asked_where_then(session, store)
+    turn, _ = with_worker(store, reading(), lambda: session.answer("umm, the loft"))
+    assert turn.speech == "Sorry, I didn't catch that. Where should the old fan go, then?"
+    assert hb.writes == []
+
+
+def test_a_where_answer_asking_for_more_is_not_read_from_the_words(session, store, hb):
+    _asked_where_then(session, store)
+    turn, _ = with_worker(
+        store,
+        reading(request("add", item("milk", 1, place="fridge"))),
+        lambda: session.answer("I also bought milk for the fridge"),
+    )
+    # The fridge is the milk's, not the old fan's.
+    assert turn.speech == f"{FINISH_FIRST} Where should the old fan go, then?"
+    assert hb.item_named("old fan") is None
+
+
+def _asked_which_almirah(session, store):
+    turn, _ = with_worker(
+        store,
+        add(item("shawl", 1, place="almirah", category="Clothes")),
+        lambda: session.answer("I kept the shawl in the almirah"),
+    )
+    assert turn.speech == "The bedroom almirah or the guest room almirah?"
+
+
+@pytest.mark.parametrize(
+    "reading_of",
+    [
+        reading(),
+        reading(places=[("shawl", "Guest room Almirah")]),
+        reading(request("add", item("shawl", 1, place="guest room almirah"))),
+    ],
+)
+def test_a_which_place_answer_the_model_misshapes_is_read_from_the_words(
+    session, store, hb, reading_of
+):
+    _asked_which_almirah(session, store)
+    turn, _ = with_worker(store, reading_of, lambda: session.answer("the guest room one"))
+    assert turn.speech == f"Saved 1 shawl, in the guest room almirah. {NEXT_ADD}"
+
+
+def test_a_which_answer_asking_for_more_is_not_read_from_the_words(session, store, hb):
+    _asked_which_almirah(session, store)
+    turn, _ = with_worker(
+        store,
+        reading(request("add", item("milk", 1, place="guest room"))),
+        lambda: session.answer("I also bought milk for the guest room"),
+    )
+    assert turn.speech == f"{FINISH_FIRST} The bedroom almirah or the guest room almirah?"
+    assert hb.item_named("shawl") is None
+
+
+def test_a_which_item_answer_the_model_missed_is_read_from_the_words(session, store, hb):
+    hb.add_item("Milk", 1, "pantry", "packet")
+    turn, _ = with_worker(
+        store, use(item("milk", all_=True)), lambda: session.answer("I finished the milk")
+    )
+    assert turn.speech.endswith("?") and "pantry" in turn.speech
+    turn, _ = with_worker(store, reading(), lambda: session.answer("the pantry one"))
+    assert not turn.speech.startswith(CAUGHT_NOTHING)
+    assert hb.item_named("milk", "pantry").quantity == 0
+    assert hb.item_named("milk", "fridge").quantity == 2
+
+
+def test_a_which_listing_answer_the_model_missed_is_read_from_the_words(session, store, hb):
+    turn, _ = with_worker(
+        store,
+        reading(request("list", target="the almirah")),
+        lambda: session.answer("what's in the almirah"),
+    )
+    assert turn.speech == "The bedroom almirah or the guest room almirah?"
+    turn, _ = with_worker(store, reading(), lambda: session.answer("the guest room one"))
+    assert not turn.speech.startswith(CAUGHT_NOTHING)
+    assert "guest room almirah" in turn.speech
+
+
 def test_an_add_the_model_left_unplaced_takes_the_place_said(session, store, hb):
     # qwen2.5:7b dropped the place from "I kept the mixer in the kitchen attic".
     turn, _ = with_worker(

@@ -188,8 +188,10 @@ def answers_in_words(question: "Question", text: str) -> bool:
 
     For a model that read nothing in a reply: "same place", yes or no, a
     number for a unit clash, an amount for "How much…?". A which-one
-    question isn't covered, and a where-question only by "same place",
-    because ``answer`` takes any other words as the name of a place.
+    question isn't covered (``Engine.picks`` needs Homebox), and a where-
+    question only by "same place", because ``answer`` takes any other words
+    as the name of a place; the skill tries those words only when they name
+    a place the household has (``matching.sentence_place``).
     """
     if question.type == WHERE:
         return _said(text) in _SAME_PLACE
@@ -492,12 +494,7 @@ class Engine:
             return self._continue(q, last_place_id)
 
         if q.type == WHICH_PLACE:
-            places = self.hb.places()
-            offered = [
-                (place.id, place_phrase(place, places)) for place in places if place.id in q.options
-            ]
-            offered.sort(key=lambda pair: q.options.index(pair[0]))
-            chosen = choose(text, offered)
+            chosen = choose(text, self._offered(q, self.hb.places()))
             if chosen is None:
                 return _ask(q)
             for p in items:
@@ -541,12 +538,7 @@ class Engine:
             return self._continue(q, last_place_id)
 
         if q.type == WHICH_ITEM:
-            stock = {i.id: i for i in self.hb.items()}
-            places = self.hb.places()
-            offered = self._item_choices(
-                [stock[item_id] for item_id in q.options if item_id in stock], places
-            )
-            chosen = choose(text, offered)
+            chosen = choose(text, self._offered(q, self.hb.places()))
             if chosen is None:
                 return _ask(q)
             items[int(q.subject)].target_id = chosen
@@ -575,15 +567,31 @@ class Engine:
 
         if q.type == LIST_WHICH:
             places = self.hb.places()
-            offered = [(p.id, place_phrase(p, places)) for p in places if p.id in q.options]
-            offered.sort(key=lambda pair: q.options.index(pair[0]))
-            chosen = choose(text, offered)
+            chosen = choose(text, self._offered(q, places))
             if chosen is None:
                 return _ask(q)
             place = next(p for p in places if p.id == chosen)
             return Outcome(speech=self._listing(place, places, int(q.subject or 12)))
 
         return _ask(q)
+
+    def _offered(self, q: Question, places: list[Place]) -> list[tuple[str, str]]:
+        """A which-one question's options, as (id, how each was offered)."""
+        if q.type in (WHICH_PLACE, LIST_WHICH):
+            offered = [(p.id, place_phrase(p, places)) for p in places if p.id in q.options]
+            offered.sort(key=lambda pair: q.options.index(pair[0]))
+            return offered
+        if q.type == WHICH_ITEM:
+            stock = {i.id: i for i in self.hb.items()}
+            return self._item_choices([stock[i] for i in q.options if i in stock], places)
+        return []
+
+    def picks(self, q: Question, text: str) -> bool:
+        """Whether these words pick one option of a which-one question: for
+        a model that read nothing in "the guest room one"."""
+        if q.type not in (WHICH_PLACE, WHICH_ITEM, LIST_WHICH):
+            return False
+        return choose(text, self._offered(q, self.hb.places())) is not None
 
     def answer_places(
         self, question: Question, placed: list[tuple[str, str]], last_place_id: str | None

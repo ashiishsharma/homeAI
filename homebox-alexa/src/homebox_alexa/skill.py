@@ -335,6 +335,16 @@ def planned_requests(reading: dict, asked: str, answering: bool, said: str) -> l
     return [{"intent": intent, "items": loose, "target": ""}, *requests]
 
 
+def _places_a_waiting_item(q: Question, placed: list[tuple[str, str]]) -> bool:
+    """Whether a place is given under the name of an item the where-question
+    is still waiting on, which is what ``Engine.answer_places`` acts on."""
+    return any(
+        place.strip() and not p.place_id and not p.place.strip() and same_name(p.name, name)
+        for name, place in placed
+        for p in q.items
+    )
+
+
 def _invented_listing(placed: list[tuple[str, str]]) -> list[dict]:
     """A listing of the one place given to items, or nothing if none or several."""
     places = [place.strip() for _, place in placed if place.strip()]
@@ -709,7 +719,7 @@ class _Turn:
                 extra = [{"intent": "add", "items": loose, "target": ""}, *extra]
                 names = [data["name"] for data in loose]
                 placed = [pair for pair in placed if pair[0].strip() not in names]
-        if placed and q.type == WHERE:
+        if placed and q.type == WHERE and _places_a_waiting_item(q, placed):
             outcome = self.engine.answer_places(q, placed, self.attrs.get(LAST_PLACE))
             return self.resolved(q, outcome, extra)
 
@@ -737,6 +747,20 @@ class _Turn:
             # the question's own item, restated), but the words answer it by
             # the engine's own rules: "same place", "two", "all of it".
             return self.answer(q, words)
+        if words and not extra:
+            # Nor did the model give a usable answer (a place under another
+            # name, "fan" for "old fan"; the item restated as an add), so the
+            # words are tried as an answer to which-one, or to "Where…?" when
+            # they name a place the household has. Never a new place: that
+            # needs an answer the model read. Not when the reply asks for
+            # anything else: "milk for the fridge" puts the milk there.
+            if q.type == WHERE:
+                places = self.engine.hb.places()
+                phrase = sentence_place(words, [p.name for p in q.items], places)
+                if phrase:
+                    return self.answer(q, phrase)
+            elif self.engine.picks(q, words):
+                return self.answer(q, words)
         lines = []
         finish_first = False
         # The question's own items restated aren't new requests: only extras.
