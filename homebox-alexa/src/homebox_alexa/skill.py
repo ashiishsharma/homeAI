@@ -268,9 +268,22 @@ def planned_requests(reading: dict, asked: str, answering: bool) -> list[dict]:
     requests = _requests(reading)
     if answering:
         return requests
-    named = [str(data.get("name") or "") for r in requests for data in r["items"]]
-    named += [r["target"] for r in requests]
-    loose = [
+    loose = _loose(_placed(reading), _named(requests))
+    if not loose:
+        return requests
+    intent = "use" if asked == NEXT_REMOVE else "add"
+    return [{"intent": intent, "items": loose, "target": ""}, *requests]
+
+
+def _named(requests: list[dict]) -> list[str]:
+    """Every item a list of requests names, as an item or a target."""
+    names = [str(data.get("name") or "") for r in requests for data in r["items"]]
+    return [name for name in names + [r["target"] for r in requests] if name.strip()]
+
+
+def _loose(placed: list[tuple[str, str]], named: list[str]) -> list[dict]:
+    """Items given a place but named nowhere else, as items to act on."""
+    return [
         {
             "name": item.strip(),
             "quantity": None,
@@ -279,15 +292,9 @@ def planned_requests(reading: dict, asked: str, answering: bool) -> list[dict]:
             "category": "Other",
             "all": False,
         }
-        for item, place in _placed(reading)
-        if item.strip()
-        and place.strip()
-        and not any(same_name(item, name) for name in named if name.strip())
+        for item, place in placed
+        if item.strip() and place.strip() and not any(same_name(item, n) for n in named)
     ]
-    if not loose:
-        return requests
-    intent = "use" if asked == NEXT_REMOVE else "add"
-    return [{"intent": intent, "items": loose, "target": ""}, *requests]
 
 
 def _placed(reading: dict) -> list[tuple[str, str]]:
@@ -577,6 +584,16 @@ class _Turn:
     def act_on_question(self, q: Question, reading: dict, words: str = ""):
         extra = _extras(q, _requests(reading))
         placed = _placed(reading)
+        if placed and q.type == WHERE:
+            # A place for an item the question isn't about is that item put
+            # away too ("in the fridge, and I also got bread for the rack"):
+            # dropping it would lose the bread unsaid. Only for a where-
+            # question, where places are an answer's own shape.
+            loose = _loose(placed, [p.name for p in q.items] + _named(extra))
+            if loose:
+                extra = [{"intent": "add", "items": loose, "target": ""}, *extra]
+                names = [data["name"] for data in loose]
+                placed = [pair for pair in placed if pair[0].strip() not in names]
         if placed and q.type == WHERE:
             outcome = self.engine.answer_places(q, placed, self.attrs.get(LAST_PLACE))
             return self.resolved(q, outcome, extra)

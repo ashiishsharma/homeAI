@@ -953,6 +953,33 @@ def test_a_place_for_an_item_a_request_names_is_not_saved(session, store, hb):
     assert hb.writes == []
 
 
+def test_a_place_for_another_item_in_a_where_answer_is_put_away(session, store, hb):
+    # qwen2.5:7b read "in the fridge, and I also got bread for the rack" as
+    # places for the butter and the bread, with no add for the bread.
+    with_worker(store, add(item("butter", 1)), lambda: session.answer("I bought butter"))
+    turn, _ = with_worker(
+        store,
+        reading(places=[("butter", "Refrigerator"), ("bread", "Kitchen rack")]),
+        lambda: session.answer("in the fridge, and I also got bread for the rack"),
+    )
+    assert hb.item_named("butter", "fridge") is not None
+    assert hb.item_named("bread", "rack") is not None
+    assert turn.speech == (
+        f"Saved 1 butter, in the refrigerator. Saved 1 bread, in the kitchen rack. {NEXT_ADD}"
+    )
+
+
+def test_a_stray_place_in_another_answer_is_not_saved(session, store, hb):
+    with_worker(store, use(item("rice", None)), lambda: session.answer("I used some rice"))
+    with_worker(
+        store,
+        reading(answer="200 g", places=[("almirah", "Bedroom")]),
+        lambda: session.answer("about two hundred grams"),
+    )
+    assert hb.item_named("rice").quantity == pytest.approx(0.8)
+    assert hb.item_named("almirah") is None
+
+
 def test_back_to_back_adds_without_a_place_are_asked_about_together(session, store, hb):
     turn, _ = with_worker(
         store,
