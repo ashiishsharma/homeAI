@@ -787,14 +787,16 @@ class Engine:
         if not record:
             return "There's nothing to undo."
         taken_out: list[str] = []
-        restored: list[str] = []
+        # By item: one sentence can change an item twice ("finished the milk
+        # and bought two new packets"), and only where it ends is said.
+        restored: dict[str, str] = {}
         removed_places: list[str] = []
         for op in reversed(record):
             if op["op"] == "qty":
                 self.hb.set_quantity(op["id"], op["before"])
                 before, unit = op["before"], op.get("unit") or ""
                 amount = f"{number(before)} {spoken(unit, before)}".strip()
-                restored.append(f"{sentence(op['name'])} is back to {amount}.")
+                restored[op["id"]] = f"{sentence(op['name'])} is back to {amount}."
             elif op["op"] == "item":
                 self.hb.delete(op["id"])
                 taken_out.append(op["name"])
@@ -805,7 +807,7 @@ class Engine:
         lines = ["Undone."]
         if taken_out:
             lines.append(f"I've taken out the {join(list(reversed(taken_out)))}.")
-        lines.extend(reversed(restored))
+        lines.extend(reversed(list(restored.values())))
         if removed_places:
             lines.append(f"I've removed the place called the {join(removed_places)}.")
         return clean(" ".join(lines))

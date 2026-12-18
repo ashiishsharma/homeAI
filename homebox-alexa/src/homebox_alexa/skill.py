@@ -44,11 +44,12 @@ from ask_sdk_model.dialog import ElicitSlotDirective
 
 from . import openers, progressive
 from .config import Settings
-from .engine import NEW_PLACE, WHERE, Engine, Outcome, PartlySaved, Pending, Question
+from .engine import NEW_PLACE, WHERE, Engine, Outcome, PartlySaved, Pending, Question, display
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .jobs import JobStore
+from .matching import same_name
 from .parsing import INTENTS
-from .speech import clean
+from .speech import clean, join
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +76,10 @@ PARTLY_SAVED = (
     "I can't reach the inventory right now, and only part of that was saved. "
     "Once it's back, say undo that, then say it again."
 )
-NO_ITEMS = f"Sorry, I didn't catch any items in that. {REPROMPT}"
+NO_ITEMS_LINE = "Sorry, I didn't catch any items in that."
+NO_ITEMS = f"{NO_ITEMS_LINE} {REPROMPT}"
+# Homebox went away after part of a sentence was saved and read back.
+REST_NOT_SAVED = "The rest wasn't saved."
 CAUGHT_NOTHING = "Sorry, I didn't catch that."
 UNCLEAR = f"{CAUGHT_NOTHING} {REPROMPT}"
 LEFT_OUT = "Okay, I've left that out."
@@ -224,6 +228,44 @@ def _writes(reading: dict) -> bool:
     return any(r["intent"] in ("add", "use") for r in _requests(reading))
 
 
+# What else an answer can ask for, run once its question is settled. An undo
+# or an "other" in an answer is noise around the answer, so it is dropped.
+_EXTRA_INTENTS = ("add", "use", "list", "find", "done", "help")
+
+
+def _extras(q: Question, requests: list[dict]) -> list[dict]:
+    """The requests that came with an answer.
+
+    An item the question is about, restated ("put the two butter in the
+    fridge"), is the answer, not a new request, so it is dropped: saving it
+    again would count it twice.
+    """
+    waiting = [p.name for p in q.items]
+    extra = []
+    for request in requests:
+        if request["intent"] not in _EXTRA_INTENTS:
+            continue
+        if request["intent"] in ("add", "use"):
+            items = [
+                data
+                for data in request["items"]
+                if not any(same_name(str(data.get("name") or ""), name) for name in waiting)
+            ]
+            if not items:
+                continue
+            request = {**request, "items": items}
+        extra.append(request)
+    return extra
+
+
+def _still_unsaved(question: Question, rest: list[dict]) -> str:
+    """What a sentence still hasn't saved, once part of it has: "jam and bread"."""
+    names = [p.name for p in question.items]
+    names += [str(data.get("name") or "") for request in rest for data in request["items"]]
+    spoken = [display(name).lower() for name in names if name.strip()]
+    return join(list(dict.fromkeys(spoken)))
+
+
 def _listen(handler_input: HandlerInput, speech: str, reprompt: str):
     """Speak, then take the user's next sentence whole as AnswerIntent's text.
 
@@ -335,11 +377,11 @@ class _Turn:
             return self.help()
         return self.heard(text)
 
-    def during_question(self, q: Question, kind: str, text: str):
+    def during_question(self, q: Question, kind: str, text: str, extra: list[dict] = ()):
         """A control word while a follow-up question is waiting for its answer.
 
         Yes and no answer "Should I add it?"; to any other question, no drops
-        it and yes asks it again.
+        it, with whatever was queued behind it, and yes asks it again.
         """
         if kind in (openers.STOP, openers.DONE):
             return self.goodbye()
@@ -352,10 +394,11 @@ class _Turn:
         if q.type != NEW_PLACE:
             if kind == openers.NO:
                 self.attrs[QUESTION] = None
+                self.attrs[QUEUED] = []
                 return self.listen(f"{LEFT_OUT} {REPROMPT}")
             if kind == openers.YES:
                 return self.listen(q.prompt)
-        return self.answer(q, text)
+        return self.answer(q, text, extra)
 
     # --- through the model -------------------------------------------------------
 
@@ -415,10 +458,12 @@ class _Turn:
             log.warning("Homebox failed mid-write applying job %s", job_id, exc_info=True)
             self.attrs.clear()
             self.attrs.update(settled)
-            # An answer adds to its sentence's record; a new sentence starts one.
-            record = list(settled.get(UNDO) or []) if settled.get(QUESTION) else []
+            # Only an answer gets here (run handles its own requests), and an
+            # answer adds to its sentence's record. The question can't be
+            # answered again without saving that part twice, so it goes.
             self.attrs[QUESTION] = None
-            self.attrs[UNDO] = record + exc.undo
+            self.attrs[QUEUED] = []
+            self.attrs[UNDO] = list(settled.get(UNDO) or []) + exc.undo
             return self.listen(PARTLY_SAVED, REPROMPT)
         except HomeboxUnavailable:
             log.warning("Homebox unreachable applying job %s", job_id, exc_info=True)
@@ -441,26 +486,26 @@ class _Turn:
         return self.run(_requests(reading))
 
     def act_on_question(self, q: Question, reading: dict):
+        extra = _extras(q, _requests(reading))
         placed = _placed(reading)
         if placed and q.type == WHERE:
             outcome = self.engine.answer_places(q, placed, self.attrs.get(LAST_PLACE))
-            return self.apply(outcome, q.kind, fresh=False)
+            return self.resolved(q, outcome, extra)
 
         answer = str(reading.get("answer") or "").strip()
         if answer:
             kind = openers.control(answer)
             if kind in (openers.YES, openers.NO):
                 # A worded yes or no ("no, leave it") means what the word does.
-                return self.during_question(q, kind, answer)
-            return self.answer(q, answer)
+                return self.during_question(q, kind, answer, extra)
+            return self.answer(q, answer, extra)
 
+        # Not an answer: the first request decides.
         requests = _requests(reading)
         first = requests[0] if requests else {"intent": "other", "target": ""}
         intent = first["intent"]
-        if intent == "find":
-            return self.find(first["target"])
-        if intent == "list":
-            return self.list_place(first["target"])
+        if intent in ("find", "list"):
+            return self.aside(q, first)
         if intent == "undo":
             return self.undo()
         if intent == "done":
@@ -471,97 +516,160 @@ class _Turn:
             return self.listen(f"{FINISH_FIRST} {q.prompt}")
         return self.listen(f"{CAUGHT_NOTHING} {q.prompt}")
 
-    def run(self, requests: list[dict]):
-        """A sentence's requests, with no question waiting."""
-        if not requests:
-            return self.listen(UNCLEAR)
-        request = requests[0]
-        intent = request["intent"]
-        if intent in ("add", "use"):
-            items = _items(request)
-            if not items:
-                return self.listen(NO_ITEMS)
-            if intent == "add":
-                outcome = self.engine.add(items, self.attrs.get(LAST_PLACE))
-                return self.apply(outcome, "add", fresh=True)
-            return self.apply(self.engine.remove(items), "remove", fresh=True)
-        if intent == "list":
-            return self.list_place(request["target"])
-        if intent == "find":
-            return self.find(request["target"])
-        if intent == "undo":
-            return self.undo()
-        if intent == "done":
-            return self.goodbye()
-        if intent == "help":
-            return self.help()
-        return self.listen(f"{OTHER} {REPROMPT}")
+    def aside(self, q: Question, request: dict):
+        """A find or a listing while a question waits: answered, then the
+        question asked again."""
+        target = request["target"]
+        if not target:
+            return self.listen(f"{CAUGHT_NOTHING} {q.prompt}")
+        if request["intent"] == "find":
+            return self.listen(f"{self.engine.find(target)} {q.prompt}")
+        outcome = self.engine.list_place(target, self.s.list_limit)
+        if outcome.question is not None:
+            # Only one question can wait at a time.
+            return self.listen(f"{FINISH_FIRST} {q.prompt}")
+        return self.listen(f"{outcome.speech} {q.prompt}")
 
-    # --- applying an outcome -----------------------------------------------------
-
-    def answer(self, q: Question, text: str):
+    def answer(self, q: Question, text: str, extra: list[dict] = ()):
         outcome = self.engine.answer(q, text, self.attrs.get(LAST_PLACE))
-        return self.apply(outcome, q.kind, fresh=False)
+        return self.resolved(q, outcome, list(extra))
 
-    def apply(self, outcome: Outcome, kind: str, fresh: bool):
-        """Record what an outcome wrote, then speak it.
+    def resolved(self, q: Question, outcome: Outcome, extra: list[dict]):
+        """An answer's outcome: another question, or the rest of the sentence.
 
-        A new sentence starts a new undo record; each answer to its questions
-        adds to it, so undo covers the sentence whole.
+        ``extra`` is what else the answer asked for; it runs after whatever
+        was queued behind the question.
         """
-        record = [] if fresh else list(self.attrs.get(UNDO) or [])
-        self.attrs[UNDO] = record + outcome.undo
+        self._record(outcome)
+        queued = list(self.attrs.get(QUEUED) or [])
+        if outcome.question is not None:
+            self.attrs[QUESTION] = outcome.question.to_dict()
+            self.attrs[QUEUED] = queued + extra
+            return self.listen(outcome.speech, outcome.question.prompt)
+        self.attrs[QUESTION] = None
+        self.attrs[QUEUED] = []
+        follow = {"add": NEXT_ADD, "remove": NEXT_REMOVE}.get(q.kind, ANYTHING_ELSE)
+        return self.run(queued + extra, fresh=False, said=[outcome.speech], follow=follow)
+
+    def run(
+        self,
+        requests: list[dict],
+        fresh: bool = True,
+        said: list[str] | None = None,
+        follow: str | None = None,
+    ):
+        """A sentence's requests, in order, with no question waiting.
+
+        Each is applied and read back in turn. One that raises a question
+        stops there, and the rest wait in ``queued`` until it is answered.
+        Undo covers the sentence whole: a new sentence starts a new record
+        at its first add or use, and what runs after an answer (``fresh``
+        false, ``said`` its read-back) adds to the record of the sentence it
+        answered. The follow-up is the last add's or use's, else "Anything
+        else?" after a find, a listing or an undo.
+        """
+        spoken = list(said or [])
+        if not requests and not spoken:
+            return self.listen(UNCLEAR)
+        # Once anything of the sentence is written, a Homebox failure can't
+        # be retried by restoring the turn: say what was saved instead.
+        wrote = not fresh
+        started = not fresh
+        for index, request in enumerate(requests):
+            intent, target = request["intent"], request["target"]
+            outcome = None
+            try:
+                if intent in ("add", "use"):
+                    items = _items(request)
+                    if not items:
+                        spoken.append(NO_ITEMS_LINE)
+                        continue
+                    if not started:
+                        self.attrs[UNDO] = []
+                        started = True
+                    if intent == "add":
+                        outcome = self.engine.add(items, self.attrs.get(LAST_PLACE))
+                    else:
+                        outcome = self.engine.remove(items)
+                elif intent in ("list", "find"):
+                    if not target:
+                        spoken.append(CAUGHT_NOTHING)
+                        continue
+                    follow = follow or ANYTHING_ELSE
+                    if intent == "find":
+                        spoken.append(self.engine.find(target))
+                    else:
+                        outcome = self.engine.list_place(target, self.s.list_limit)
+                elif intent == "undo":
+                    spoken.append(self._take_back())
+                    wrote = True
+                    follow = follow or ANYTHING_ELSE
+                elif intent == "done":
+                    self.attrs[QUEUED] = []
+                    return self.end(" ".join([*spoken, self._goodbye_line()]))
+                elif intent == "help":
+                    spoken.append(HELP)
+                else:
+                    spoken.append(OTHER)
+            except PartlySaved as exc:
+                log.warning("Homebox failed mid-write on request %d", index + 1, exc_info=True)
+                self.attrs[UNDO] = list(self.attrs.get(UNDO) or []) + exc.undo
+                self.attrs[QUESTION] = None
+                self.attrs[QUEUED] = []
+                return self.listen(" ".join([*spoken, PARTLY_SAVED]), REPROMPT)
+            except HomeboxUnavailable:
+                if not wrote:
+                    raise
+                log.warning("Homebox unreachable on request %d", index + 1, exc_info=True)
+                self.attrs[QUESTION] = None
+                self.attrs[QUEUED] = []
+                return self.listen(" ".join([*spoken, UNREACHABLE, REST_NOT_SAVED]), REPROMPT)
+
+            if outcome is None:
+                continue
+            self._record(outcome)
+            wrote = wrote or bool(outcome.undo)
+            if outcome.question is not None:
+                rest = requests[index + 1 :]
+                self.attrs[QUESTION] = outcome.question.to_dict()
+                self.attrs[QUEUED] = rest
+                if wrote:
+                    self.attrs[SAID] = _still_unsaved(outcome.question, rest)
+                return self.listen(" ".join([*spoken, outcome.speech]), outcome.question.prompt)
+            spoken.append(outcome.speech)
+            if intent == "add":
+                follow = NEXT_ADD
+            elif intent == "use":
+                follow = NEXT_REMOVE
+
+        self.attrs[QUEUED] = []
+        follow = follow or REPROMPT
+        return self.listen(" ".join([*spoken, follow]), follow)
+
+    def _record(self, outcome: Outcome) -> None:
+        self.attrs[UNDO] = list(self.attrs.get(UNDO) or []) + outcome.undo
         self.attrs[SAVED_COUNT] = (self.attrs.get(SAVED_COUNT) or 0) + outcome.saved
         if outcome.last_place_id:
             self.attrs[LAST_PLACE] = outcome.last_place_id
 
-        if outcome.question is not None:
-            self.attrs[QUESTION] = outcome.question.to_dict()
-            return self.listen(outcome.speech, outcome.question.prompt)
+    # --- control words -----------------------------------------------------------
 
-        self.attrs[QUESTION] = None
-        if kind == "add":
-            follow = NEXT_ADD
-        elif kind == "remove":
-            follow = NEXT_REMOVE
-        else:
-            follow = ANYTHING_ELSE
-        return self.listen(f"{outcome.speech} {follow}", follow)
-
-    # --- everything that skips the model ---------------------------------------
-
-    def find(self, name: str | None):
-        if not name:
-            return self.unclear()
-        speech = self.engine.find(name)
-        q = self.question
-        if q is not None:
-            return self.listen(f"{speech} {q.prompt}")
-        return self.listen(f"{speech} {ANYTHING_ELSE}", ANYTHING_ELSE)
-
-    def list_place(self, place: str | None):
-        if not place:
-            return self.unclear()
-        outcome = self.engine.list_place(place, self.s.list_limit)
-        q = self.question
-        if q is not None:
-            # Only one question can wait at a time.
-            if outcome.question is not None:
-                return self.listen(f"{FINISH_FIRST} {q.prompt}")
-            return self.listen(f"{outcome.speech} {q.prompt}")
-        return self.apply(outcome, "list", fresh=False)
+    def _take_back(self) -> str:
+        """Undo the last sentence's record; the spoken account of it."""
+        record = list(self.attrs.get(UNDO) or [])
+        speech = self.engine.undo(record)
+        self.attrs[UNDO] = []
+        written = sum(1 for op in record if op.get("op") in ("item", "qty"))
+        self.attrs[SAVED_COUNT] = max(0, (self.attrs.get(SAVED_COUNT) or 0) - written)
+        return speech
 
     def undo(self):
         dropped = self.attrs.get(QUESTION) is not None
-        record = list(self.attrs.get(UNDO) or [])
         self.attrs[QUESTION] = None
-        self.attrs[UNDO] = []
-        if dropped and not record:
+        self.attrs[QUEUED] = []
+        if dropped and not self.attrs.get(UNDO):
             return self.listen(f"{LEFT_OUT} {REPROMPT}")
-
-        speech = self.engine.undo(record)
-        written = sum(1 for op in record if op.get("op") in ("item", "qty"))
-        self.attrs[SAVED_COUNT] = max(0, (self.attrs.get(SAVED_COUNT) or 0) - written)
+        speech = self._take_back()
         if dropped:
             speech = f"{LEFT_OUT} {speech}"
         return self.listen(f"{speech} {ANYTHING_ELSE}", ANYTHING_ELSE)
@@ -600,13 +708,18 @@ class _Turn:
         q = self.question
         return self.listen(f"{HELP} {q.prompt if q else REPROMPT}")
 
-    def goodbye(self):
-        """End the session, never hiding a sentence that wasn't saved."""
+    def _goodbye_line(self) -> str:
+        """The goodbye, never hiding a sentence that wasn't saved."""
         n = self.attrs.get(SAVED_COUNT) or 0
         saved = f"Saved {n} item{'' if n == 1 else 's'}." if n else ""
-        if self.attrs.get(PENDING_JOB) or self.attrs.get(QUESTION):
-            return self.end(f"{saved} {NOT_SAVED} Bye.".strip())
-        return self.end(f"{saved} Bye." if n else "Okay. Bye.")
+        if self.attrs.get(PENDING_JOB) or self.attrs.get(QUESTION) or self.attrs.get(QUEUED):
+            return f"{saved} {NOT_SAVED} Bye.".strip()
+        return f"{saved} Bye." if n else "Okay. Bye."
+
+    def goodbye(self):
+        line = self._goodbye_line()
+        self.attrs[QUEUED] = []
+        return self.end(line)
 
 
 def _user_id(handler_input: HandlerInput) -> str | None:
@@ -622,13 +735,15 @@ def _user_id(handler_input: HandlerInput) -> str | None:
 def _unsaved_note(attributes: dict) -> dict | None:
     """What a session is leaving unsaved, or None.
 
-    A job still pending, or a question about an add or use-up
-    sentence. A listing question saves nothing, so leaving it loses nothing.
+    A job still pending, or a question about an add or use-up sentence,
+    with whatever of the sentence was queued behind it. A listing question
+    with nothing queued saves nothing, so leaving it loses nothing.
     """
     said = str(attributes.get(SAID) or "").strip()
     job = attributes.get(PENDING_JOB)
     question = attributes.get(QUESTION)
-    if question and question.get("kind") not in ("add", "remove"):
+    queued = list(attributes.get(QUEUED) or [])
+    if question and question.get("kind") not in ("add", "remove") and not queued:
         question = None
     if not said or not (job or question):
         return None
@@ -636,6 +751,7 @@ def _unsaved_note(attributes: dict) -> dict | None:
         "said": said[:200],
         "job": job,
         "question": question,
+        "queued": queued if question else [],
         "last_place": attributes.get(LAST_PLACE),
         "at": _now(),
     }
@@ -659,7 +775,14 @@ def _resume(handler_input: HandlerInput, settings: Settings, store: JobStore, no
         job = note.get("job")
         if fresh and question:
             prompt = Question.from_dict(question).prompt
-            attributes.update({QUESTION: question, SAID: said, LAST_PLACE: note.get("last_place")})
+            attributes.update(
+                {
+                    QUESTION: question,
+                    QUEUED: list(note.get("queued") or []),
+                    SAID: said,
+                    LAST_PLACE: note.get("last_place"),
+                }
+            )
             return _listen(handler_input, f"{told} {prompt}", prompt)
         if fresh and job and (store.has_result(job) or age < settings.job_budget_s):
             attributes.update(
@@ -726,6 +849,7 @@ class TurnHandler(AbstractRequestHandler):
             attributes.clear()
             attributes.update(before)
             attributes[QUESTION] = None
+            attributes[QUEUED] = []
             attributes[UNDO] = list(before.get(UNDO) or []) + exc.undo
             return _listen(handler_input, PARTLY_SAVED, REPROMPT)
         except HomeboxUnavailable:

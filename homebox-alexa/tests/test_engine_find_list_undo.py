@@ -135,6 +135,20 @@ def test_undo_top_up_restores_quantity(hb):
     assert hb.item_named("eggs").quantity == 6
 
 
+def test_undo_of_one_item_changed_twice_says_where_it_ended(hb):
+    # "I finished the milk and bought two new packets": one record, the
+    # same item twice. Undo puts it back as it was before the sentence, and
+    # says so once.
+    engine = Engine(hb)
+    used = engine.remove([Pending(name="milk", all=True)])
+    added = engine.add([item("milk", 3, "packet", place="fridge")], None)
+
+    speech = engine.undo(used.undo + added.undo)
+
+    assert hb.item_named("milk").quantity == 2
+    assert speech == "Undone. Milk is back to 2 packets."
+
+
 def test_undo_created_place_deletes_it(hb):
     engine = Engine(hb)
     asked = engine.add([item("suitcase", 1, place="loft", category="Household")], None)

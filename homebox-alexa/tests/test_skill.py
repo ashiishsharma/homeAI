@@ -298,7 +298,9 @@ def test_a_place_for_each_item_answers_where(session, store, hb):
 
 
 def test_answer_without_a_question_is_ignored(session, store, hb):
-    turn, _ = with_worker(store, reading(answer="Refrigerator"), lambda: session.answer("the fridge"))
+    turn, _ = with_worker(
+        store, reading(answer="Refrigerator"), lambda: session.answer("the fridge")
+    )
     assert turn.speech == UNCLEAR
     assert hb.writes == []
 
@@ -366,6 +368,207 @@ def test_one_moment_only_when_the_model_is_slow(session, store, monkeypatch, set
     assert turn.speech.startswith("The drill is in the attic.")
 
 
+# --- several requests in one sentence -----------------------------------------------
+
+
+def _milk_finished_and_bought(session, store):
+    return with_worker(
+        store,
+        reading(
+            request("use", item("milk", all_=True)),
+            request("add", item("milk", 2, "packet", "fridge")),
+        ),
+        lambda: session.answer("I finished the milk and bought two new packets in the fridge"),
+    )[0]
+
+
+def test_two_requests_in_one_sentence(session, store, hb):
+    turn = _milk_finished_and_bought(session, store)
+    assert turn.speech == (
+        "There's no milk left. It was in the refrigerator. "
+        f"Milk is now 2 packets, in the refrigerator. {NEXT_ADD}"
+    )
+    assert hb.item_named("milk", "fridge").quantity == 2
+    assert session.attributes["saved_count"] == 2
+
+
+def test_undo_takes_back_the_whole_sentence(session, store, hb):
+    hb.item_named("milk").quantity = 3
+    _milk_finished_and_bought(session, store)
+    assert hb.item_named("milk").quantity == 2
+
+    turn = session.answer("undo that")
+    assert hb.item_named("milk").quantity == 3
+    assert turn.speech == f"Undone. Milk is back to 3 packets. {ANYTHING_ELSE}"
+    assert session.attributes["saved_count"] == 0
+
+
+def test_undo_first_then_a_new_request_in_one_sentence(session, store, hb):
+    with_worker(store, use(item("eggs", 2)), lambda: session.answer("I used two eggs"))
+    turn, _ = with_worker(
+        store,
+        reading(request("undo"), request("use", item("eggs", 3))),
+        lambda: session.answer("no wait, undo that, I used three eggs"),
+    )
+    assert hb.item_named("eggs").quantity == 3
+    assert turn.speech.startswith("Undone. Eggs is back to 6.")
+    assert turn.speech.endswith(NEXT_REMOVE)
+
+
+def test_a_question_in_the_second_request_waits_and_the_rest_follows(session, store, hb):
+    turn, _ = with_worker(
+        store,
+        reading(
+            request("add", item("butter", 1, place="fridge")),
+            request("add", item("jam", 1, "jar")),
+            request("find", target="drill"),
+        ),
+        lambda: session.answer("butter in the fridge, a jar of jam, and where's my drill"),
+    )
+    assert turn.speech == "Saved 1 butter, in the refrigerator. Where are you keeping the jam?"
+    assert session.attributes["question"]["prompt"] == "Where are you keeping the jam?"
+    assert len(session.attributes["queued"]) == 1
+
+    turn, _ = with_worker(store, reading(answer="Pantry"), lambda: session.answer("pantry"))
+    assert turn.speech == (
+        f"Saved 1 jar of jam, in the pantry. The drill is in the attic. {NEXT_ADD}"
+    )
+    assert session.attributes["queued"] == []
+    assert session.attributes["question"] is None
+
+
+def test_undo_after_a_queued_sentence_takes_back_all_of_it(session, store, hb):
+    with_worker(
+        store,
+        reading(
+            request("add", item("butter", 1, place="fridge")),
+            request("add", item("jam", 1, "jar")),
+        ),
+        lambda: session.answer("butter in the fridge and a jar of jam"),
+    )
+    with_worker(store, reading(answer="Pantry"), lambda: session.answer("pantry"))
+    assert hb.item_named("jam", "pantry") is not None
+
+    session.intent("UndoIntent")
+    assert hb.item_named("butter") is None
+    assert hb.item_named("jam") is None
+
+
+def test_restated_answer_is_not_saved_twice(session, store, hb):
+    with_worker(store, add(item("butter", 2)), lambda: session.answer("two butter"))
+    turn, _ = with_worker(
+        store,
+        reading(request("add", item("butter", 2, place="fridge")), answer="Refrigerator"),
+        lambda: session.answer("put the two butter in the fridge"),
+    )
+    assert hb.item_named("butter", "fridge").quantity == 2
+    assert len(hb.items_named("butter")) == 1
+    assert turn.speech == f"Saved 2 butter, in the refrigerator. {NEXT_ADD}"
+
+
+def test_new_request_in_an_answer_runs_after(session, store, hb):
+    with_worker(store, add(item("butter", 1)), lambda: session.answer("butter"))
+    turn, _ = with_worker(
+        store,
+        reading(request("add", item("bread", 1, place="kitchen rack")), answer="Refrigerator"),
+        lambda: session.answer("the fridge, and I also got bread for the rack"),
+    )
+    assert hb.item_named("butter", "fridge") is not None
+    assert hb.item_named("bread", "rack") is not None
+    assert turn.speech.startswith("Saved 1 butter, in the refrigerator. Saved 1 bread")
+
+
+def test_homebox_down_on_the_second_request_keeps_the_first(session, store, hb):
+    hb.write_budget = 1  # the butter is written, the jam is not
+    turn, _ = with_worker(
+        store,
+        reading(
+            request("add", item("butter", 1, place="fridge")),
+            request("add", item("jam", 1, "jar", "pantry")),
+        ),
+        lambda: session.answer("butter in the fridge and jam in the pantry"),
+    )
+    assert turn.speech == (
+        f"Saved 1 butter, in the refrigerator. {UNREACHABLE} The rest wasn't saved."
+    )
+    assert turn.listens
+    assert hb.item_named("jam") is None
+    assert session.attributes["undo"]
+
+    session.intent("UndoIntent")
+    assert hb.item_named("butter") is None
+
+
+def _question_then_queued(session, store):
+    with_worker(
+        store,
+        reading(request("add", item("jam", 1)), request("add", item("butter", 1, place="fridge"))),
+        lambda: session.answer("a jar of jam and butter in the fridge"),
+    )
+    assert session.attributes["question"] is not None
+    assert len(session.attributes["queued"]) == 1
+
+
+@pytest.mark.parametrize("ender", ["stop", "undo that", "no"])
+def test_ending_with_requests_queued_drops_them(session, store, hb, ender):
+    _question_then_queued(session, store)
+    turn = session.answer(ender)
+    if ender == "stop":
+        assert turn.speech == f"{NOT_SAVED} Bye."
+        assert turn.ends_session
+    else:
+        assert turn.speech == f"{LEFT_OUT} {REPROMPT}"
+        assert session.attributes["question"] is None
+        assert session.attributes["queued"] == []
+    assert hb.writes == []
+
+
+def test_a_queued_request_alone_still_counts_as_unsaved(session, store):
+    _question_then_queued(session, store)
+    session.attributes["question"] = None  # as if only the queue were left
+    assert NOT_SAVED in session.answer("stop").speech
+
+
+def test_walk_away_note_names_what_is_still_unsaved(skill, session, store, hb):
+    with_worker(
+        store,
+        reading(
+            request("add", item("butter", 1, place="fridge")),
+            request("add", item("jam", 1, "jar")),
+            request("find", target="drill"),
+        ),
+        lambda: session.answer("butter in the fridge, a jar of jam, and where's my drill"),
+    )
+    session.end()
+
+    later = Session(skill)
+    turn = later.launch()
+    assert turn.speech == (
+        "Home Box here. Your last one wasn't saved: jam. Where are you keeping the jam?"
+    )
+    assert len(later.attributes["queued"]) == 1
+
+    turn, _ = with_worker(store, reading(answer="Pantry"), lambda: later.answer("the pantry"))
+    assert "The drill is in the attic." in turn.speech
+    assert hb.item_named("jam", "pantry") is not None
+
+
+def test_session_attributes_stay_small_with_queued_requests(session, store):
+    with_worker(
+        store,
+        reading(
+            request("add", item("butter", 1), item("jam", 2, "jar"), item("bread", 1, "loaf")),
+            request("add", item("rice", 1, "kilo", "pantry"), item("ghee", 1, "jar", "pantry")),
+            request("use", item("eggs", 2), item("milk", 1, "packet")),
+            request("find", target="drill"),
+        ),
+        lambda: session.answer("a long sentence"),
+    )
+    assert session.attributes["question"]["type"] == "where"
+    assert len(session.attributes["queued"]) == 3
+    assert len(json.dumps(session.attributes)) < 4000
+
+
 # --- the stories --------------------------------------------------------------
 
 
@@ -378,7 +581,9 @@ def test_add_story_one_by_one(session, store, hb):
     assert turn.speech == "Where are you keeping the butter and jam?"
     assert turn.listens
 
-    turn, _ = with_worker(store, reading(answer="Refrigerator"), lambda: session.answer("The fridge"))
+    turn, _ = with_worker(
+        store, reading(answer="Refrigerator"), lambda: session.answer("The fridge")
+    )
     assert turn.speech == f"Saved 1 butter and 2 jars of jam, in the refrigerator. {NEXT_ADD}"
     assert hb.item_named("jam", "fridge").quantity == 2
 
@@ -544,7 +749,9 @@ def test_unknown_place_no_asks_where_instead(session, store, hb):
 
 
 def test_how_much_answer_in_words(session, store, hb):
-    turn, _ = with_worker(store, use(item("rice", None)), lambda: session.answer("I used some rice"))
+    turn, _ = with_worker(
+        store, use(item("rice", None)), lambda: session.answer("I used some rice")
+    )
     assert turn.speech == "How much rice did you use?"
     turn, _ = with_worker(
         store, reading(answer="two hundred grams"), lambda: session.answer("two hundred grams")
@@ -582,9 +789,9 @@ def test_continue_collects_an_answer_still_being_read(session, store, hb):
     "reply",
     [
         lambda s, store: s.answer("no"),
-        lambda s, store: with_worker(
-            store, reading(answer="no"), lambda: s.answer("no leave it")
-        )[0],
+        lambda s, store: with_worker(store, reading(answer="no"), lambda: s.answer("no leave it"))[
+            0
+        ],
     ],
     ids=["no-text", "worded-no"],
 )
@@ -602,7 +809,9 @@ def test_find_and_help_during_a_question_repeat_it(session, store):
     prompt = "Where are you keeping the butter?"
 
     find, _ = with_worker(
-        store, reading(request("find", target="drill")), lambda: session.answer("where is the drill")
+        store,
+        reading(request("find", target="drill")),
+        lambda: session.answer("where is the drill"),
     )
     assert find.speech == f"The drill is in the attic. {prompt}"
     help_turn = session.intent("AMAZON.HelpIntent")
@@ -766,7 +975,9 @@ def test_homebox_down_during_answer_keeps_the_question(session, store, hb):
     assert queued(store) == 0
 
     hb.fail = False
-    turn, _ = with_worker(store, reading(answer="Refrigerator"), lambda: session.answer("the fridge"))
+    turn, _ = with_worker(
+        store, reading(answer="Refrigerator"), lambda: session.answer("the fridge")
+    )
     assert "Saved" in turn.speech
 
 
@@ -892,13 +1103,17 @@ def test_homebox_failing_mid_answer_keeps_the_question_and_saves_once(session, s
     question = session.attributes["question"]
 
     hb.write_budget = 1
-    turn, _ = with_worker(store, reading(answer="Refrigerator"), lambda: session.answer("the fridge"))
+    turn, _ = with_worker(
+        store, reading(answer="Refrigerator"), lambda: session.answer("the fridge")
+    )
     assert turn.speech.startswith(UNREACHABLE)
     assert turn.speech.endswith(question["prompt"])
     assert session.attributes["question"] == question
     assert hb.item_named("milk").quantity == 2
 
-    turn, _ = with_worker(store, reading(answer="Refrigerator"), lambda: session.answer("the fridge"))
+    turn, _ = with_worker(
+        store, reading(answer="Refrigerator"), lambda: session.answer("the fridge")
+    )
     assert "Saved" in turn.speech
     assert hb.item_named("milk").quantity == 3
     assert len(hb.items_named("butter")) == 1
