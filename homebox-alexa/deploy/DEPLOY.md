@@ -206,9 +206,9 @@ How it scores:
 - Under each mismatch, `read:` is the whole reading, which is what a miss needs to be understood.
 - It exits non-zero if any case was read differently.
 
-**The baseline.** On `custom:qwen2.5:7b`, the check scores **59/66** (2026-12-18). All twelve place cases pass. The seven misses are the six below plus *"what do we have in the pantry"*, read as a find in a household with no Pantry. That line now says "the hall" and hasn't been measured since, so expect 60/66; a find for it would be the same miss again.
+**The baseline.** On `custom:qwen2.5:7b`, the check scores **60/66** (2026-12-19). All twelve place cases pass, and the six misses are the ones below.
 
-How it got there: the 54 intent cases scored 48/54, and the first run with the place cases 54/66. The last three scoring rules above came with the skill changes made for its five place misses. These are the six known misses:
+How it got there: the 54 intent cases scored 48/54. With the place cases added, runs scored 54, 58 and 59 out of 66. One miss in the 59/66 run was *"what do we have in the pantry"*, read as a find in a household with no Pantry; that line now says "the hall". The last three scoring rules above came with the skill changes made for the 54/66 run's five place misses. These are the six known misses:
 
 | Sentence | Asked | Read as | On the Echo |
 |---|---|---|---|
