@@ -337,7 +337,8 @@ class _Turn:
 
     def submit(self, kind: str, sentence: str):
         places = sorted({place.name for place in self.engine.hb.places()})
-        job_id = self.store.submit(kind, sentence, places)
+        # Interim until the routing is rewritten (plan task 3).
+        job_id = self.store.submit(sentence, "", places, [])
         self.attrs[PENDING_JOB] = job_id
         self.attrs[PENDING_KIND] = kind
         self.attrs[SAID] = sentence

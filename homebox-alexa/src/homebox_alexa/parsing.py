@@ -1,8 +1,11 @@
-"""Turning one add or use-up sentence into structured items, on the worker.
+"""Reading one sentence on the worker: what it answers and what it asks for.
 
-The model only reads the sentence. Every rule about what to do with the
-items -- defaults, unit conversion, which questions to ask -- lives in the
-api's engine, so the model is never trusted to decide anything.
+Every sentence the user says, apart from a few exact control words, comes
+here with what the assistant last asked. The model returns one "reading":
+the answer to that question, if the sentence is one, and the requests it
+makes, in the order said. Every rule about what to do with them -- defaults,
+unit conversion, which questions to ask, what to write -- lives in the api's
+engine, so the model is never trusted to decide anything.
 
 The reply is requested as strict JSON schema, but not every engine honours
 that, so it is also validated here; anything that doesn't fit is a failure
@@ -37,27 +40,73 @@ _ITEM_SCHEMA = {
     },
 }
 
+INTENTS = ("add", "use", "list", "find", "undo", "done", "help", "other")
+
+_REQUEST_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["intent", "items", "target"],
+    "properties": {
+        "intent": {"type": "string", "enum": list(INTENTS)},
+        "items": {"type": "array", "items": _ITEM_SCHEMA},
+        "target": {"type": "string"},
+    },
+}
+
+_PLACED_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["item", "place"],
+    "properties": {"item": {"type": "string"}, "place": {"type": "string"}},
+}
+
 RESPONSE_FORMAT = {
     "type": "json_schema",
     "json_schema": {
-        "name": "home_box_items",
+        "name": "home_box_reading",
         "strict": True,
         "schema": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["items"],
-            "properties": {"items": {"type": "array", "items": _ITEM_SCHEMA}},
+            "required": ["answer", "places", "requests"],
+            "properties": {
+                "answer": {"type": "string"},
+                "places": {"type": "array", "items": _PLACED_SCHEMA},
+                "requests": {"type": "array", "items": _REQUEST_SCHEMA},
+            },
         },
     },
 }
 
-# Kept identical between requests (only the place list varies, and only when
-# the household changes), so Ollama can reuse its cached prompt prefix.
+# Kept identical between requests: only the place and item lists at its end
+# vary, and only when the household changes, so Ollama can reuse its cached
+# prompt prefix. The question asked and the sentence go in the user message.
 _INSTRUCTIONS = """\
-You read one sentence from someone keeping track of what is stored in their \
-house, and list every item it mentions. Reply with JSON only, in this shape: \
-{"items": [{"name": ..., "quantity": ..., "unit": ..., "place": ..., \
-"category": ..., "all": ...}]}.
+You read what someone says to a voice assistant that keeps track of what is \
+stored in their house. You are told what the assistant last asked them. \
+Reply with JSON only, in this shape: {"answer": ..., "places": [...], \
+"requests": [...]}.
+
+answer: when what they said answers the assistant's question, the answer in \
+plain words: a place, one of the options offered, a number or an amount, or \
+yes or no. Otherwise "".
+places: only when the question was "Where are you keeping ...?" about several \
+items and they gave different places: one {"item": ..., "place": ...} per \
+item. Otherwise [].
+requests: everything else they ask for, in the order said. Never repeat the \
+items the question was about as a request. Each request is \
+{"intent": ..., "items": [...], "target": ...} with intent one of:
+- add: they bought, got, put away, kept or stored something.
+- use: they used some of something, or all of it: finished, used up, gave \
+away, threw away, removed, ran out of. Set "all" true when all of it is gone.
+- list: they ask what is in a place. target: the place.
+- find: they ask where something is, whether there is any, or how much is \
+left. target: the item.
+- undo: take back the last thing saved ("forget that", "that was wrong").
+- done: they have finished talking ("I'm good", "that's it for now").
+- help: they ask what they can say.
+- other: anything else, including wishes like "I need milk".
+items is [] and target is "" when the intent doesn't use them.
 
 For each item:
 - name: the item's plain name as said, without any amount or unit, for \
@@ -66,15 +115,37 @@ example "milk", "eggs", "drill".
 "an" means 1, "a dozen" means 12, "half a kilo" means 0.5 with unit "kg".
 - unit: the unit said, such as "kg", "g", "l", "ml", "packet", "bottle", \
 "box"; "" when there is none.
-- place: where it is or was kept. When it matches one of the household's \
-places below, use that place's exact name ("fridge" means "Refrigerator"). \
-Otherwise use the words said, or "" when no place was said. A place said \
+- place: where it is or was kept, or "" when no place was said. A place said \
 once for several items ("both in the fridge") applies to each of them.
 - category: one of Groceries, Tools, Clothes, Jewellery, Household, Other.
-- all: true only when the sentence says the whole item is gone: finished, \
-out of, remove, gave away, threw away, used up. Otherwise false.
+- all: true only when all of the item is gone. Otherwise false.
+
+Use the household's exact place and item names below when the same thing is \
+meant under another name: "fridge" means "Refrigerator", "dahi" means \
+"Curd". Never for something merely similar: "drill bits" is not "Drill".
+
+Examples (asked / said -> reading):
+- "Anything else?" / "what all I have in my kitchen" -> {"answer": "", \
+"places": [], "requests": [{"intent": "list", "items": [], "target": "kitchen"}]}
+- "What else did you buy?" / "kept two packets of milk in fridge" -> a single \
+add request: milk, quantity 2, unit "packet", place the fridge's name.
+- "Anything else?" / "where did I keep the drill" -> a single find request, \
+target "drill".
+- "Where are you keeping the butter?" / "in the fridge I think" -> \
+{"answer": "Refrigerator", "places": [], "requests": []}
+- "Where are you keeping the milk and eggs?" / "milk in the fridge, eggs in \
+the pantry" -> {"answer": "", "places": [{"item": "milk", "place": \
+"Refrigerator"}, {"item": "eggs", "place": "Pantry"}], "requests": []}
+- "Anything else?" / "I finished the milk and bought two new packets" -> two \
+requests: use milk with all true, then add milk, quantity 2, unit "packet".
+- "Anything else?" / "do we have any atta left" -> a single find request, \
+target "atta".
+- "Anything else?" / "I need to buy milk" -> a single request with intent \
+"other".
 
 The household's places are: """
+
+_ITEMS_LEAD = "\nThe household's items are: "
 
 
 class ParsedItem(BaseModel):
@@ -113,50 +184,85 @@ class ParsedItem(BaseModel):
         return "Other"
 
 
-class _Reply(BaseModel):
-    items: list[ParsedItem]
+class PlacedItem(BaseModel):
+    item: str
+    place: str
 
 
-_KIND_LABELS = {
-    "add": "Adding",
-    "remove": "Removing",
-    "remove_all": "Removing all of it",
-}
+class Request(BaseModel):
+    intent: str
+    items: list[ParsedItem] = []
+    target: str = ""
+
+    @field_validator("intent", mode="before")
+    @classmethod
+    def _known_intent(cls, value):
+        said = value.strip().lower() if isinstance(value, str) else ""
+        return said if said in INTENTS else "other"
+
+    @field_validator("target", mode="before")
+    @classmethod
+    def _strip(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class Reading(BaseModel):
+    answer: str = ""
+    places: list[PlacedItem] = []
+    requests: list[Request] = []
+
+    @field_validator("answer", mode="before")
+    @classmethod
+    def _strip(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
 
 _FENCE = re.compile(r"^```[a-zA-Z]*\s*(.*?)\s*```$", re.DOTALL)
 
 
-def build_messages(kind: str, sentence: str, places: list[str]) -> list[dict]:
-    names = sorted(set(places), key=str.lower)
-    system = _INSTRUCTIONS + ("; ".join(names) if names else "(none yet)") + "."
-    label = _KIND_LABELS.get(kind, "Adding")
+def _listed(names: list[str]) -> str:
+    unique = sorted(set(names), key=str.lower)
+    return "; ".join(unique) if unique else "(none yet)"
+
+
+def build_messages(sentence: str, asked: str, places: list[str], items: list[str]) -> list[dict]:
+    system = _INSTRUCTIONS + _listed(places) + "." + _ITEMS_LEAD + _listed(items) + "."
     return [
         {"role": "system", "content": system},
-        {"role": "user", "content": f"{label}: {sentence}"},
+        {"role": "user", "content": f'The assistant asked: "{asked}"\nThey said: "{sentence}"'},
     ]
 
 
-def read_reply(text: str) -> list[ParsedItem] | None:
-    """The validated items, or None when the reply doesn't fit the schema."""
+def read_reply(text: str) -> Reading | None:
+    """The validated reading, or None when the reply doesn't fit the schema."""
     stripped = text.strip()
     fenced = _FENCE.match(stripped)
     if fenced:
         stripped = fenced.group(1)
     try:
-        return _Reply.model_validate(json.loads(stripped)).items
+        data = json.loads(stripped)
+        if not isinstance(data, dict) or not {"answer", "places", "requests"} <= data.keys():
+            return None
+        return Reading.model_validate(data)
     except (json.JSONDecodeError, ValidationError, TypeError):
         return None
 
 
-def parse_sentence(
-    client: LLMClient, kind: str, sentence: str, places: list[str], deadline: Deadline
+def read_sentence(
+    client: LLMClient,
+    sentence: str,
+    asked: str,
+    places: list[str],
+    items: list[str],
+    deadline: Deadline,
 ) -> dict:
     started = time.monotonic()
-    done = client.complete(build_messages(kind, sentence, places), RESPONSE_FORMAT, deadline)
+    messages = build_messages(sentence, asked, places, items)
+    done = client.complete(messages, RESPONSE_FORMAT, deadline)
     seconds = round(time.monotonic() - started, 2)
     result = {
         "ok": False,
-        "items": [],
+        "reading": {},
         "routed_via": done.routed_via,
         "reason": done.reason,
         "fallback_trail": done.fallback_trail,
@@ -165,11 +271,11 @@ def parse_sentence(
     if done.failed:
         return result
 
-    items = read_reply(done.text)
-    if items is None:
+    reading = read_reply(done.text)
+    if reading is None:
         log.warning("off-schema reply from %s: %r", done.routed_via or "?", done.text[:200])
         result["reason"] = "off-schema"
         return result
 
-    result.update(ok=True, items=[item.model_dump() for item in items])
+    result.update(ok=True, reading=reading.model_dump())
     return result

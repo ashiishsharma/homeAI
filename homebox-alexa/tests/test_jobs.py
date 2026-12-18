@@ -1,5 +1,6 @@
 """The Redis boundary between the Alexa turn and the worker."""
 
+import json
 import time
 
 import fakeredis
@@ -9,25 +10,41 @@ from homebox_alexa.jobs import QUEUE_KEY, RESULT_PREFIX, UNSAVED_PREFIX, JobStor
 
 
 def test_round_trip(store: JobStore):
-    job_id = store.submit("add", "two eggs", ["Attic"])
+    job_id = store.submit("I bought milk", "Anything else?", ["Pantry"], ["Rice"])
 
     job = store.take(timeout_s=1)
 
     assert job is not None
-    assert (job.id, job.kind, job.sentence, job.places) == (job_id, "add", "two eggs", ["Attic"])
+    assert (job.id, job.sentence, job.asked, job.places, job.items) == (
+        job_id,
+        "I bought milk",
+        "Anything else?",
+        ["Pantry"],
+        ["Rice"],
+    )
 
     store.publish(job_id, {"ok": True})
     assert store.collect(job_id, timeout_s=1) == {"ok": True}
 
 
+def test_old_job_without_asked_or_items_is_read(store: JobStore):
+    store._redis.lpush(
+        QUEUE_KEY, json.dumps({"id": "1", "kind": "add", "sentence": "x", "places": []})
+    )
+
+    job = store.take(timeout_s=1)
+
+    assert (job.id, job.sentence, job.asked, job.items) == ("1", "x", "", [])
+
+
 def test_collect_returns_none_when_not_ready(store: JobStore):
-    job_id = store.submit("add", "milk", [])
+    job_id = store.submit("milk", "", [], [])
 
     assert store.collect(job_id, timeout_s=0.1) is None
 
 
 def test_collect_with_zero_timeout_does_not_block(store: JobStore):
-    job_id = store.submit("add", "milk", [])
+    job_id = store.submit("milk", "", [], [])
 
     started = time.monotonic()
     assert store.collect(job_id, timeout_s=0) is None
@@ -45,7 +62,7 @@ def test_malformed_job_is_discarded(settings: Settings):
 def test_result_expires(settings: Settings):
     fake = fakeredis.FakeRedis(decode_responses=True)
     store = JobStore(settings, client=fake)
-    job_id = store.submit("remove", "the milk", [])
+    job_id = store.submit("the milk", "", [], [])
 
     store.publish(job_id, {"ok": False, "reason": "x"})
 

@@ -150,7 +150,8 @@ def _place_names() -> list[str]:
 async def _parse(payload: ParseRequest) -> Response:
     started = time.monotonic()
     places = await run_in_threadpool(_place_names)
-    job_id = await run_in_threadpool(store.submit, payload.kind, payload.utterance, places)
+    # Interim until /parse returns the reading (plan task 5).
+    job_id = await run_in_threadpool(store.submit, payload.utterance, "", places, [])
     result = await run_in_threadpool(store.collect, job_id, settings.lan_wait_s)
 
     if result is None:

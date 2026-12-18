@@ -17,7 +17,13 @@ from homebox_alexa import worker as w
 from homebox_alexa.config import Settings
 from homebox_alexa.jobs import Job
 
-JOB = Job(id="j1", kind="add", sentence="two packets of milk and six eggs", places=["Attic"])
+JOB = Job(
+    id="j1",
+    sentence="two packets of milk and six eggs",
+    asked="Anything else?",
+    places=["Attic"],
+    items=["Rice"],
+)
 
 
 class _Recorder:
@@ -55,7 +61,7 @@ def _install(monkeypatch, store, settings=None, parse=None, real_client=False):
     if not real_client:
         monkeypatch.setattr(w, "LLMClient", lambda s: types.SimpleNamespace())
     if parse is not None:
-        monkeypatch.setattr(w, "parse_sentence", parse)
+        monkeypatch.setattr(w, "read_sentence", parse)
     monkeypatch.setattr(w.time, "sleep", lambda _s: None)
     w._running = True
 
@@ -103,18 +109,24 @@ def test_missing_llm_url_is_reported_at_startup(monkeypatch, caplog):
 def test_job_is_parsed_and_published(monkeypatch):
     seen = []
 
-    def parse(client, kind, sentence, places, deadline):
-        seen.append((kind, sentence, places))
-        return {"ok": True, "items": [], "routed_via": "m", "reason": "", "model_seconds": 0.1}
+    result = {
+        "ok": True,
+        "reading": {"answer": "", "places": [], "requests": []},
+        "routed_via": "m",
+        "reason": "",
+        "model_seconds": 0.1,
+    }
+
+    def parse(client, sentence, asked, places, items, deadline):
+        seen.append((sentence, asked, places, items))
+        return result
 
     store = _Recorder(jobs=[JOB])
     _install(monkeypatch, store, parse=parse)
 
     assert w.main() == 0
-    assert seen == [("add", JOB.sentence, ["Attic"])]
-    assert store.published == [
-        ("j1", {"ok": True, "items": [], "routed_via": "m", "reason": "", "model_seconds": 0.1})
-    ]
+    assert seen == [(JOB.sentence, "Anything else?", ["Attic"], ["Rice"])]
+    assert store.published == [("j1", result)]
 
 
 def test_parse_exception_publishes_a_failure(monkeypatch):
@@ -144,7 +156,7 @@ def test_publish_failure_keeps_the_worker_alive(monkeypatch):
 def test_deadline_is_the_job_budget(monkeypatch):
     budgets = []
 
-    def parse(client, kind, sentence, places, deadline):
+    def parse(client, sentence, asked, places, items, deadline):
         budgets.append(deadline.remaining())
         return {"ok": True, "items": []}
 
@@ -165,12 +177,15 @@ def test_worker_never_touches_homebox(monkeypatch):
     """Only the model endpoint is mocked, and respx refuses every other
     request, so any call to Homebox (or anywhere else) would turn this
     job's result into a failure."""
+    items = [
+        {"name": n, "quantity": q, "unit": "", "place": "Refrigerator",
+         "category": "Groceries", "all": False}
+        for n, q in (("milk", 2), ("eggs", 6))
+    ]  # fmt: skip
     reply = {
-        "items": [
-            {"name": n, "quantity": q, "unit": "", "place": "Refrigerator",
-             "category": "Groceries", "all": False}
-            for n, q in (("milk", 2), ("eggs", 6))
-        ]
+        "answer": "",
+        "places": [],
+        "requests": [{"intent": "add", "items": items, "target": ""}],
     }
     route = respx.post("http://llm.test/v1/chat/completions").mock(
         return_value=httpx.Response(
@@ -185,4 +200,4 @@ def test_worker_never_touches_homebox(monkeypatch):
     assert route.call_count == 1
     [(_, result)] = store.published
     assert result["ok"] is True
-    assert len(result["items"]) == 2
+    assert len(result["reading"]["requests"][0]["items"]) == 2

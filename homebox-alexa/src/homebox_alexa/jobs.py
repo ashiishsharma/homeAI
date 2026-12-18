@@ -30,24 +30,31 @@ UNSAVED_PREFIX = "homebox_alexa:unsaved:"
 @dataclass
 class Job:
     id: str
-    # "add", "remove" or "remove_all".
-    kind: str
+    # Everything the user said, read whole by the model.
     sentence: str
-    # The household's place names, so the prompt can map "fridge" to
-    # "Refrigerator" without the worker ever touching Homebox.
+    # What the assistant last asked, so "the fridge" reads as an answer and
+    # "a kilo of rice" after "What else did you buy?" as an add.
+    asked: str = ""
+    # The household's place and item names, so the prompt can map "fridge"
+    # to "Refrigerator" and "dahi" to "Curd" without the worker ever
+    # touching Homebox.
     places: list[str] = field(default_factory=list)
+    items: list[str] = field(default_factory=list)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))
 
     @classmethod
     def from_json(cls, raw: str) -> "Job":
+        # A job queued by the previous release still has "kind" and no
+        # "asked" or "items"; it is read all the same.
         data = json.loads(raw)
         return cls(
             id=data["id"],
-            kind=data["kind"],
             sentence=data["sentence"],
+            asked=data.get("asked") or "",
             places=list(data.get("places") or []),
+            items=list(data.get("items") or []),
         )
 
 
@@ -86,10 +93,16 @@ class JobStore:
 
     # --- producer side (the api) -----------------------------------------
 
-    def submit(self, kind: str, sentence: str, places: list[str]) -> str:
-        job = Job(id=uuid.uuid4().hex, kind=kind, sentence=sentence, places=list(places))
+    def submit(self, sentence: str, asked: str, places: list[str], items: list[str]) -> str:
+        job = Job(
+            id=uuid.uuid4().hex,
+            sentence=sentence,
+            asked=asked,
+            places=list(places),
+            items=list(items),
+        )
         self._redis.lpush(QUEUE_KEY, job.to_json())
-        log.info("queued %s job %s", kind, job.id)
+        log.info("queued job %s", job.id)
         return job.id
 
     def collect(self, job_id: str, timeout_s: float) -> dict | None:

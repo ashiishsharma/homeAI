@@ -1,7 +1,7 @@
 """Worker entrypoint: drains the parse queue and asks the model.
 
 Runs as its own container, and as exactly one: the M1's single Ollama model
-serves one request at a time anyway. It only turns sentences into items
+serves one request at a time anyway. It only reads sentences into readings
 through FreeLLMAPI and publishes them. It never touches Homebox -- every
 rule and every write lives on the api side.
 """
@@ -18,7 +18,7 @@ from .config import get_settings
 from .deadline import Deadline
 from .jobs import JobStore
 from .llm_client import LLMClient
-from .parsing import parse_sentence
+from .parsing import read_sentence
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger(__name__)
@@ -69,20 +69,25 @@ def main() -> int:
             continue
 
         try:
-            result = parse_sentence(
-                client, job.kind, job.sentence, job.places, Deadline(settings.job_budget_s)
+            result = read_sentence(
+                client,
+                job.sentence,
+                job.asked,
+                job.places,
+                job.items,
+                Deadline(settings.job_budget_s),
             )
         except Exception as exc:
             log.exception("job %s failed", job.id)
-            result = {"ok": False, "items": [], "reason": f"error: {type(exc).__name__}"}
+            result = {"ok": False, "reading": {}, "reason": f"error: {type(exc).__name__}"}
 
         if result.get("ok"):
             log.info(
-                "job %s parsed by %s in %.1fs (%d items)",
+                "job %s read by %s in %.1fs (%d requests)",
                 job.id,
                 result.get("routed_via") or "?",
                 result.get("model_seconds") or 0.0,
-                len(result.get("items") or []),
+                len((result.get("reading") or {}).get("requests") or []),
             )
         else:
             log.warning(
