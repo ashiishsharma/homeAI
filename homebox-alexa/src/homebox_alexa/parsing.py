@@ -129,6 +129,9 @@ Examples (asked / said -> reading):
 "places": [], "requests": [{"intent": "list", "items": [], "target": "kitchen"}]}
 - "What else did you buy?" / "kept two packets of milk in fridge" -> a single \
 add request: milk, quantity 2, unit "packet", place the fridge's name.
+- "Anything else?" / "got a bottle of oil, put it on the kitchen rack" -> a \
+single add request: oil, quantity 1, unit "bottle", place the kitchen rack's \
+name.
 - "Anything else?" / "where did I keep the drill" -> a single find request, \
 target "drill".
 - "Where are you keeping the butter?" / "in the fridge I think" -> \
