@@ -1004,6 +1004,30 @@ def test_a_place_for_another_item_in_a_where_answer_is_put_away(session, store, 
     )
 
 
+def test_a_place_for_an_item_never_said_is_not_saved(session, store, hb):
+    # qwen2.5:7b read "what all is there in the store room" as a place for
+    # milk, which nobody mentioned: saving it would be a wrong save.
+    turn, _ = with_worker(
+        store,
+        reading(places=[("milk", "Kitchen")]),
+        lambda: session.answer("what all is there in the kitchen"),
+    )
+    assert turn.speech == UNCLEAR
+    assert hb.writes == []
+
+
+def test_a_place_for_an_unsaid_item_in_a_where_answer_is_not_saved(session, store, hb):
+    with_worker(store, add(item("butter", 1)), lambda: session.answer("I bought butter"))
+    turn, _ = with_worker(
+        store,
+        reading(places=[("butter", "Refrigerator"), ("milk", "Pantry")]),
+        lambda: session.answer("in the fridge"),
+    )
+    assert hb.item_named("butter", "fridge") is not None
+    assert hb.item_named("milk", "pantry") is None
+    assert turn.speech == f"Saved 1 butter, in the refrigerator. {NEXT_ADD}"
+
+
 def test_a_stray_place_in_another_answer_is_not_saved(session, store, hb):
     with_worker(store, use(item("rice", None)), lambda: session.answer("I used some rice"))
     with_worker(

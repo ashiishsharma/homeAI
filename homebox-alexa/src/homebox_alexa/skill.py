@@ -57,7 +57,7 @@ from .engine import (
 )
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .jobs import JobStore
-from .matching import place_names_for_model, same_name
+from .matching import place_names_for_model, said_in, same_name
 from .parsing import INTENTS
 from .speech import clean, join
 
@@ -271,19 +271,20 @@ def _merged(requests: list[dict]) -> list[dict]:
     return out
 
 
-def planned_requests(reading: dict, asked: str, answering: bool) -> list[dict]:
-    """The requests the skill acts on in a reading.
+def planned_requests(reading: dict, asked: str, answering: bool, said: str) -> list[dict]:
+    """The requests the skill acts on in a reading of ``said``.
 
     While a follow-up question is being answered, they are the reading's
     requests. Otherwise a place given for an item no request names is that
     item put away (or used, after "What else did you use up?"): a model may
     read "I kept the jam in the pantry, and where are the eggs" as a place
-    for the jam and a find, and dropping the jam would lose it unsaid.
+    for the jam and a find, and dropping the jam would lose it unsaid. Only
+    an item that was said, though: ``said`` empty means not known.
     """
     requests = _requests(reading)
     if answering:
         return requests
-    loose = _loose(_placed(reading), _named(requests))
+    loose = _loose(_placed(reading), _named(requests), said)
     if not loose:
         return requests
     intent = "use" if asked == NEXT_REMOVE else "add"
@@ -296,8 +297,12 @@ def _named(requests: list[dict]) -> list[str]:
     return [name for name in names + [r["target"] for r in requests] if name.strip()]
 
 
-def _loose(placed: list[tuple[str, str]], named: list[str]) -> list[dict]:
-    """Items given a place but named nowhere else, as items to act on."""
+def _loose(placed: list[tuple[str, str]], named: list[str], said: str) -> list[dict]:
+    """Items given a place but named nowhere else, as items to act on.
+
+    An item that isn't in what was said is the model's invention: qwen2.5:7b
+    read "what all is there in the store room" as a place for milk.
+    """
     return [
         {
             "name": item.strip(),
@@ -308,7 +313,10 @@ def _loose(placed: list[tuple[str, str]], named: list[str]) -> list[dict]:
             "all": False,
         }
         for item, place in placed
-        if item.strip() and place.strip() and not any(same_name(item, n) for n in named)
+        if item.strip()
+        and place.strip()
+        and not any(same_name(item, n) for n in named)
+        and (not said.strip() or said_in(item, said))
     ]
 
 
@@ -583,9 +591,14 @@ class _Turn:
             if q is not None:
                 # The question stands, so the answer can be said again.
                 return self.listen(f"{UNREACHABLE} {q.prompt}")
-            if _writes(planned_requests(reading, self.attrs.get(ASKED) or REPROMPT, False)):
+            asked = self.attrs.get(ASKED) or REPROMPT
+            if _writes(planned_requests(reading, asked, False, self._said())):
                 return self.listen(f"{UNREACHABLE} {NOT_SAVED}")
             return self.listen(UNREACHABLE, REPROMPT)
+
+    def _said(self) -> str:
+        """The sentence being worked on, as said."""
+        return str(self.attrs.get(SAID) or "")
 
     def act(self, reading: dict, words: str = ""):
         q = self.question
@@ -594,7 +607,7 @@ class _Turn:
         # With no question waiting, an answer is the model's invention, and
         # a place counts only for an item no request names.
         asked = self.attrs.get(ASKED) or REPROMPT
-        return self.run(planned_requests(reading, asked, answering=False))
+        return self.run(planned_requests(reading, asked, False, self._said()))
 
     def act_on_question(self, q: Question, reading: dict, words: str = ""):
         extra = _extras(q, _requests(reading))
@@ -604,7 +617,7 @@ class _Turn:
             # away too ("in the fridge, and I also got bread for the rack"):
             # dropping it would lose the bread unsaid. Only for a where-
             # question, where places are an answer's own shape.
-            loose = _loose(placed, [p.name for p in q.items] + _named(extra))
+            loose = _loose(placed, [p.name for p in q.items] + _named(extra), words)
             if loose:
                 extra = [{"intent": "add", "items": loose, "target": ""}, *extra]
                 names = [data["name"] for data in loose]

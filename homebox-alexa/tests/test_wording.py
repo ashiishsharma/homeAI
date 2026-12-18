@@ -168,6 +168,18 @@ def test_places_of_follows_the_intents():
     assert places_of(per_item, where, PLACES) == ["refrigerator+store room almirah"]
 
 
+def test_a_place_for_an_item_never_said_is_not_scored():
+    said = "what all is there in the store room"
+    invented = {
+        "answer": "",
+        "places": [{"item": "milk", "place": "store room"}],
+        "requests": [{"intent": "list", "items": [], "target": "store room"}],
+    }
+    assert intents_of(invented, NEW, said) == ["list"]
+    assert places_of(invented, NEW, PLACES, said) == ["store room"]
+    assert intents_of(invented, NEW, "I kept the milk in the store room") == ["add", "list"]
+
+
 TREE = [
     {
         "id": "store",

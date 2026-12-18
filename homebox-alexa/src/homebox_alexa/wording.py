@@ -62,7 +62,7 @@ def load_cases(text: str) -> list[Case]:
     return cases
 
 
-def intents_of(reading: dict, asked: str) -> list[str]:
+def intents_of(reading: dict, asked: str, said: str = "") -> list[str]:
     """``answer`` if the reading answered the question, then each request's intent.
 
     Scored as the skill acts on the reading: an answer after an open
@@ -72,7 +72,8 @@ def intents_of(reading: dict, asked: str) -> list[str]:
     follow_up = bool(asked) and asked not in OPEN_QUESTIONS
     answered = follow_up and bool(reading.get("answer") or reading.get("places"))
     intents = ["answer"] if answered else []
-    return intents + [r["intent"] for r in planned_requests(reading, asked, follow_up)]
+    planned = planned_requests(reading, asked, follow_up, said)
+    return intents + [r["intent"] for r in planned]
 
 
 def place_of(said: str, places: list[Place]) -> str:
@@ -88,7 +89,7 @@ def place_of(said: str, places: list[Place]) -> str:
     return place_phrase(found[0], places).removeprefix("the ")
 
 
-def places_of(reading: dict, asked: str, places: list[Place]) -> list[str]:
+def places_of(reading: dict, asked: str, places: list[Place], said: str = "") -> list[str]:
     """The place each of ``intents_of``'s intents names, in the same order:
     the answer's (one per item when each has its own), each add's or use's
     items', each listing's; "" for an intent that names none."""
@@ -98,7 +99,7 @@ def places_of(reading: dict, asked: str, places: list[Place]) -> list[str]:
         placed = [p for p in reading.get("places") or [] if isinstance(p, dict)]
         said = [str(p.get("place") or "") for p in placed] or [str(reading.get("answer") or "")]
         out.append("+".join(place_of(text, places) for text in said))
-    for request in planned_requests(reading, asked, follow_up):
+    for request in planned_requests(reading, asked, follow_up, said):
         if request["intent"] in ("add", "use"):
             each = [place_of(str(i.get("place") or ""), places) for i in request["items"]]
             out.append("+".join(dict.fromkeys(each)))
@@ -125,7 +126,7 @@ def _read(client: httpx.Client, url: str, case: Case) -> tuple[list[str] | str, 
     if not body.get("ok"):
         return f"failed({body.get('reason') or 'unknown'})", None
     reading = body.get("reading") or {}
-    return intents_of(reading, case.asked), reading
+    return intents_of(reading, case.asked, case.sentence), reading
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -151,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
         for case in cases:
             got, reading = _read(client, url, case)
             if reading is not None and any("@" in token for token in case.expected):
-                where = places_of(reading, case.asked, places)
+                where = places_of(reading, case.asked, places, case.sentence)
                 got = [f"{i}@{w}" if w else i for i, w in zip(got, where)]
             if isinstance(got, list) and _agrees(case.expected, got):
                 passed += 1

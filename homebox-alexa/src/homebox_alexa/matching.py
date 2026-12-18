@@ -38,6 +38,13 @@ def same_name(a: str, b: str) -> bool:
     return bool(key) and key == normalise(b)
 
 
+def said_in(name: str, text: str) -> bool:
+    """Every word of a name is among the text's words: "milk" is in "two
+    packets of milk", and in nothing that never mentions it."""
+    name_words = set(normalise(name).split())
+    return bool(name_words) and name_words <= set(normalise(text).split())
+
+
 def find_items(spoken: str, items: list[Item]) -> list[Item]:
     """Exact (normalised) matches; failing those, whole-word containment."""
     said = normalise(spoken)
