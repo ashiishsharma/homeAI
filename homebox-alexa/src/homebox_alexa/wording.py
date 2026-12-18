@@ -17,6 +17,13 @@ The cases file has one case per line, ``expected | asked | sentence``:
 after a follow-up question, never after an open one ("Anything else?") or
 nothing. ``asked`` may be empty. Blank lines and lines starting with ``#``
 are skipped.
+
+An intent may also say where the skill should end up: ``add@store room
+almirah``, ``list@refrigerator``, ``answer@which``. That is the place as the
+skill would say it, or ``which`` (it would ask which one), ``new`` (Homebox
+has no such place) or ``none`` (no place was said), read with the skill's
+own matcher against the household's places. Only then are the places read
+from Homebox, and only read.
 """
 
 import json
@@ -26,6 +33,9 @@ from dataclasses import dataclass
 import httpx
 
 from .config import get_settings
+from .homebox import HomeboxClient, HomeboxUnavailable
+from .matching import match_places, place_phrase
+from .records import Place
 from .skill import OPEN_QUESTIONS, planned_requests
 
 BASE_URL = "http://127.0.0.1:8080"
@@ -65,6 +75,47 @@ def intents_of(reading: dict, asked: str) -> list[str]:
     return intents + [r["intent"] for r in planned_requests(reading, asked, follow_up)]
 
 
+def place_of(said: str, places: list[Place]) -> str:
+    """Where the skill would end up with a spoken place: the place as it
+    would say it, ``which``, ``new`` or ``none``."""
+    if not said.strip():
+        return "none"
+    found = match_places(said, places)
+    if not found:
+        return "new"
+    if len(found) > 1:
+        return "which"
+    return place_phrase(found[0], places).removeprefix("the ")
+
+
+def places_of(reading: dict, asked: str, places: list[Place]) -> list[str]:
+    """The place each of ``intents_of``'s intents names, in the same order:
+    the answer's (one per item when each has its own), each add's or use's
+    items', each listing's; "" for an intent that names none."""
+    follow_up = bool(asked) and asked not in OPEN_QUESTIONS
+    out = []
+    if follow_up and (reading.get("answer") or reading.get("places")):
+        placed = [p for p in reading.get("places") or [] if isinstance(p, dict)]
+        said = [str(p.get("place") or "") for p in placed] or [str(reading.get("answer") or "")]
+        out.append("+".join(place_of(text, places) for text in said))
+    for request in planned_requests(reading, asked, follow_up):
+        if request["intent"] in ("add", "use"):
+            each = [place_of(str(i.get("place") or ""), places) for i in request["items"]]
+            out.append("+".join(dict.fromkeys(each)))
+        elif request["intent"] == "list":
+            out.append(place_of(request["target"], places))
+        else:
+            out.append("")
+    return out
+
+
+def _agrees(expected: list[str], got: list[str]) -> bool:
+    """A token with a place must match exactly; one without, by intent."""
+    if len(expected) != len(got):
+        return False
+    return all(e == g if "@" in e else e == g.split("@")[0] for e, g in zip(expected, got))
+
+
 def _read(client: httpx.Client, url: str, case: Case) -> tuple[list[str] | str, dict | None]:
     """The intents the model read, or why there are none, and the reading itself."""
     response = client.post(url, json={"utterance": case.sentence, "asked": case.asked})
@@ -86,11 +137,23 @@ def main(argv: list[str] | None = None) -> int:
     url = f"{base}/parse/{token}" if token else f"{base}/parse"
 
     cases = load_cases(sys.stdin.read())
+    places: list[Place] = []
+    if any("@" in token for case in cases for token in case.expected):
+        try:
+            places = HomeboxClient(settings).places()
+        except HomeboxUnavailable as exc:
+            print(
+                f"can't read the places from Homebox for the place checks: {exc}", file=sys.stderr
+            )
+            return 2
     passed = 0
     with httpx.Client(timeout=settings.lan_wait_s + 5) as client:
         for case in cases:
             got, reading = _read(client, url, case)
-            if got == case.expected:
+            if reading is not None and any("@" in token for token in case.expected):
+                where = places_of(reading, case.asked, places)
+                got = [f"{i}@{w}" if w else i for i, w in zip(got, where)]
+            if isinstance(got, list) and _agrees(case.expected, got):
                 passed += 1
                 print(f"ok: {case.sentence}", flush=True)
             else:

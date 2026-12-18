@@ -10,8 +10,12 @@
 #             skill ignores it.
 #   asked     what the assistant had just asked (the question alone, as the
 #             skill sends it); empty means nothing.
-# The check compares intents only, never items or places, so a case stays
-# true whatever is in the inventory. Add a line whenever a real sentence is
+#             An intent may add "@" and where the skill should end up:
+#             "add@store room almirah", or "which" (it asks which one), "new"
+#             (no such place) or "none" (no place said).
+# Without "@" the check compares intents only, never items or places, so a
+# case stays true whatever is in the inventory. The "@" cases at the end need
+# their places in Homebox (see there). Add a line whenever a real sentence is
 # misread.
 
 # --- adding -------------------------------------------------------------------
@@ -85,3 +89,22 @@ other | What did you put away, use up, or want to find? | I need milk
 other | What did you put away, use up, or want to find? | what's the weather today
 other | Anything else? | remind me to buy eggs tomorrow
 other | What did you put away, use up, or want to find? | play some music
+
+# --- places, nested and shared ------------------------------------------------------------
+# These need these places in Homebox, named in any case or spacing
+# ("StoreRoom" or "Store Room"): Store Room > Almirah, Bedroom > Almirah,
+# Kitchen > Open Almirah, an Attic in each of Store Room and Kitchen, and a
+# Refrigerator. "which" means the skill asks which one, as it should when only
+# the shared name is said.
+add@store room almirah | What did you put away, use up, or want to find? | I kept my saree in the storeroom almirah
+add@store room almirah | What else did you buy? | put the new shawl in the almirah in the store room
+add@which | What did you put away, use up, or want to find? | I kept the blanket in the almirah
+add@open almirah | What did you put away, use up, or want to find? | kept the steel plates in the open almirah
+add@kitchen attic | What else did you buy? | stored the old mixer in the kitchen attic
+add@which | What did you put away, use up, or want to find? | I put the empty suitcase in the attic
+add@store room | What did you put away, use up, or want to find? | kept two sacks of rice in the storeroom
+add@refrigerator | What else did you buy? | kept curd in the fridge
+answer@store room almirah | Where are you keeping the saree? | in the storeroom almirah
+answer@which | Where are you keeping the blanket? | the almirah
+list@store room almirah | What did you put away, use up, or want to find? | what's in the storeroom almirah
+list@store room | Anything else? | what all is there in the store room
