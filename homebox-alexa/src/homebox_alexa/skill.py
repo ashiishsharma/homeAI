@@ -222,14 +222,29 @@ def _requests(reading: dict) -> list[dict]:
         if not isinstance(data, dict):
             continue
         intent = str(data.get("intent") or "").strip().lower()
-        out.append(
-            {
-                "intent": intent if intent in INTENTS else "other",
-                "items": [i for i in data.get("items") or [] if isinstance(i, dict)],
-                "target": str(data.get("target") or "").strip(),
-            }
-        )
+        request = {
+            "intent": intent if intent in INTENTS else "other",
+            "items": [i for i in data.get("items") or [] if isinstance(i, dict)],
+            "target": str(data.get("target") or "").strip(),
+        }
+        out.append(_target_as_place(request))
     return _merged(out)
+
+
+def _target_as_place(request: dict) -> dict:
+    """An add or use whose target isn't one of its items: the target is where
+    they are. qwen2.5:7b read "I kept my saree in the storeroom almirah" as
+    an add of the saree, with no place, and target "storeroom almirah"."""
+    target = request["target"]
+    if request["intent"] not in ("add", "use") or not target:
+        return request
+    if any(same_name(str(data.get("name") or ""), target) for data in request["items"]):
+        return request
+    items = [
+        data if str(data.get("place") or "").strip() else {**data, "place": target}
+        for data in request["items"]
+    ]
+    return {**request, "items": items, "target": ""}
 
 
 def _unplaced_add(request: dict) -> bool:

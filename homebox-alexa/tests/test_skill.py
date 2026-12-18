@@ -932,6 +932,39 @@ def test_an_item_given_only_a_place_is_put_away(session, store, hb):
     assert hb.item_named("jam") is None
 
 
+def test_a_place_the_model_put_in_an_adds_target_is_where_it_goes(session, store, hb):
+    # qwen2.5:7b read "I kept my saree in the storeroom almirah" as an add of
+    # the saree with no place, and the place as the request's target.
+    turn, _ = with_worker(
+        store,
+        reading(request("add", item("saree", category="Clothes"), target="guest room almirah")),
+        lambda: session.answer("I kept my saree in the guest room almirah"),
+    )
+    assert hb.item_named("saree", "guest-almirah") is not None
+    assert turn.speech == f"Saved 1 saree, in the guest room almirah. {NEXT_ADD}"
+
+
+def test_a_place_the_model_put_in_a_uses_target_picks_the_item(session, store, hb):
+    hb.add_item("Milk", 1, "pantry", "packet")
+    turn, _ = with_worker(
+        store,
+        reading(request("use", item("milk", all_=True), target="the pantry")),
+        lambda: session.answer("I finished the milk in the pantry"),
+    )
+    assert turn.speech == f"There's no milk left. It was in the pantry. {NEXT_REMOVE}"
+    assert hb.item_named("milk", "fridge").quantity == 2
+
+
+def test_an_adds_target_naming_its_own_item_is_not_a_place(session, store, hb):
+    turn, _ = with_worker(
+        store,
+        reading(request("add", item("butter"), target="butter")),
+        lambda: session.answer("I bought butter"),
+    )
+    assert turn.speech == "Where are you keeping the butter?"
+    assert hb.writes == []
+
+
 def test_after_what_else_did_you_use_up_a_place_alone_is_a_use(session, store, hb):
     with_worker(store, use(item("eggs", 2)), lambda: session.answer("I used two eggs"))
     turn, _ = with_worker(
