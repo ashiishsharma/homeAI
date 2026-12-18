@@ -26,7 +26,7 @@ from dataclasses import dataclass
 import httpx
 
 from .config import get_settings
-from .skill import OPEN_QUESTIONS
+from .skill import OPEN_QUESTIONS, planned_requests
 
 BASE_URL = "http://127.0.0.1:8080"
 
@@ -55,13 +55,14 @@ def load_cases(text: str) -> list[Case]:
 def intents_of(reading: dict, asked: str) -> list[str]:
     """``answer`` if the reading answered the question, then each request's intent.
 
-    An answer after an open question, or after nothing, is ignored, as the
-    skill ignores it: only a follow-up question can be answered.
+    Scored as the skill acts on the reading: an answer after an open
+    question, or after nothing, is ignored, and the requests are the ones
+    ``skill.planned_requests`` makes of it.
     """
     follow_up = bool(asked) and asked not in OPEN_QUESTIONS
     answered = follow_up and bool(reading.get("answer") or reading.get("places"))
     intents = ["answer"] if answered else []
-    return intents + [str(r.get("intent")) for r in reading.get("requests") or []]
+    return intents + [r["intent"] for r in planned_requests(reading, asked, follow_up)]
 
 
 def _read(client: httpx.Client, url: str, case: Case) -> tuple[list[str] | str, dict | None]:

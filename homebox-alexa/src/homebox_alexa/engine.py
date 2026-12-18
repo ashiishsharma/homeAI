@@ -162,6 +162,26 @@ def is_no(text: str) -> bool:
     return _said(text) in _NO
 
 
+# A reply to "Should I add it?" that starts with one of these and has none of
+# the other ("no, don't add it", "yeah, go ahead"). Only for that answer:
+# control words stay exact, so "no, put it in the attic" still reaches the
+# model.
+_LEADING_YES = {"yes", "yeah", "yep", "yup", "sure"}
+_LEADING_NO = {"no", "nope", "nah"}
+
+
+def _replied_yes(text: str) -> bool:
+    words = split_words(text)
+    leads = bool(words) and words[0] in _LEADING_YES and not _LEADING_NO & set(words)
+    return is_yes(text) or leads
+
+
+def _replied_no(text: str) -> bool:
+    words = split_words(text)
+    leads = bool(words) and words[0] in _LEADING_NO and not _LEADING_YES & set(words)
+    return is_no(text) or leads
+
+
 def answers_in_words(question: "Question", text: str) -> bool:
     """Whether these words alone answer the question, by ``Engine.answer``'s rules.
 
@@ -173,7 +193,7 @@ def answers_in_words(question: "Question", text: str) -> bool:
     if question.type == WHERE:
         return _said(text) in _SAME_PLACE
     if question.type == NEW_PLACE:
-        return is_yes(text) or is_no(text)
+        return _replied_yes(text) or _replied_no(text)
     if question.type == CLASH:
         factor = parse_number(text)
         return bool(factor and factor > 0)
@@ -485,7 +505,7 @@ class Engine:
             return self._continue(q, last_place_id)
 
         if q.type == NEW_PLACE:
-            if is_yes(text):
+            if _replied_yes(text):
                 name = sentence(display(place_words(q.subject)))
                 place_id = self.hb.create_place(name, None)
                 place_op = {"op": "place", "id": place_id, "name": name.lower()}
@@ -504,7 +524,7 @@ class Engine:
                     raise
                 out.undo = [place_op] + out.undo
                 return out
-            if is_no(text):
+            if _replied_no(text):
                 stranded = [p for p in items if not p.place_id and p.place == q.subject]
                 for p in stranded:
                     p.place = ""

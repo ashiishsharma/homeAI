@@ -47,6 +47,25 @@ def test_intents_of_a_reading():
     assert intents_of({}, where) == []
 
 
+def test_intents_are_scored_as_the_skill_acts_on_them():
+    asked = "What did you put away, use up, or want to find?"
+    jam = {
+        "answer": "",
+        "places": [{"item": "jam", "place": "Pantry"}],
+        "requests": [{"intent": "find", "items": [], "target": "eggs"}],
+    }
+    assert intents_of(jam, asked) == ["add", "find"]
+    split = {
+        "answer": "",
+        "places": [],
+        "requests": [
+            {"intent": "add", "items": [{"name": "milk", "place": ""}], "target": ""},
+            {"intent": "add", "items": [{"name": "eggs", "place": ""}], "target": ""},
+        ],
+    }
+    assert intents_of(split, asked) == ["add"]
+
+
 @pytest.mark.parametrize(
     "asked",
     [
@@ -60,11 +79,7 @@ def test_intents_of_a_reading():
 def test_an_answer_after_an_open_question_is_not_counted(asked):
     # The skill ignores an answer when no follow-up question waits, so the
     # check does too; a request the model left out still shows.
-    reading = {
-        "answer": "Pantry",
-        "places": [{"item": "jam", "place": "Pantry"}],
-        "requests": [{"intent": "find"}],
-    }
+    reading = {"answer": "Pantry", "places": [], "requests": [{"intent": "find"}]}
     assert intents_of(reading, asked) == ["find"]
 
 

@@ -906,6 +906,65 @@ def test_words_are_not_an_answer_when_the_reply_asks_for_something_else(session,
     assert hb.item_named("rice").quantity == 1
 
 
+def test_a_no_the_model_missed_still_answers_should_i_add_it(session, store, hb):
+    with_worker(
+        store,
+        add(item("suitcase", 1, place="loft")),
+        lambda: session.answer("I put the suitcase in the loft"),
+    )
+    turn, _ = with_worker(store, reading(), lambda: session.answer("no, don't add it"))
+    assert turn.speech == "Where should the suitcase go, then?"
+    assert hb.place_named("loft") is None
+
+
+def test_an_item_given_only_a_place_is_put_away(session, store, hb):
+    # qwen2.5:7b read this as a place for the jam and a find, with no add.
+    turn, _ = with_worker(
+        store,
+        reading(request("find", target="eggs"), places=[("jam", "Pantry")]),
+        lambda: session.answer("I kept the jam in the pantry, and where are the eggs"),
+    )
+    assert hb.item_named("jam", "pantry") is not None
+    assert turn.speech == (
+        f"Saved 1 jam, in the pantry. You have 6 eggs, in the refrigerator. {NEXT_ADD}"
+    )
+    session.intent("UndoIntent")
+    assert hb.item_named("jam") is None
+
+
+def test_after_what_else_did_you_use_up_a_place_alone_is_a_use(session, store, hb):
+    with_worker(store, use(item("eggs", 2)), lambda: session.answer("I used two eggs"))
+    turn, _ = with_worker(
+        store,
+        reading(places=[("milk", "Refrigerator")]),
+        lambda: session.answer("the milk from the fridge"),
+    )
+    assert hb.item_named("milk", "fridge").quantity == 1
+    assert turn.speech.endswith(NEXT_REMOVE)
+
+
+def test_a_place_for_an_item_a_request_names_is_not_saved(session, store, hb):
+    turn, _ = with_worker(
+        store,
+        reading(request("find", target="jam"), places=[("jam", "Pantry")]),
+        lambda: session.answer("is the jam in the pantry"),
+    )
+    assert turn.speech == f"I don't have any jam recorded. {ANYTHING_ELSE}"
+    assert hb.writes == []
+
+
+def test_back_to_back_adds_without_a_place_are_asked_about_together(session, store, hb):
+    turn, _ = with_worker(
+        store,
+        reading(request("add", item("milk", 2, "packet")), request("add", item("eggs", 6))),
+        lambda: session.answer("I bought two packets of milk and six eggs"),
+    )
+    assert turn.speech == "Where are you keeping the milk and eggs?"
+    with_worker(store, reading(answer="Refrigerator"), lambda: session.answer("the fridge"))
+    assert hb.item_named("milk", "fridge").quantity == 4
+    assert hb.item_named("eggs", "fridge").quantity == 12
+
+
 def test_any_words_are_not_taken_as_a_place(session, store, hb):
     with_worker(store, add(item("butter", 1)), lambda: session.answer("I bought butter"))
     turn, _ = with_worker(store, reading(), lambda: session.answer("hmm let me think"))

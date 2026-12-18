@@ -229,7 +229,65 @@ def _requests(reading: dict) -> list[dict]:
                 "target": str(data.get("target") or "").strip(),
             }
         )
+    return _merged(out)
+
+
+def _unplaced_add(request: dict) -> bool:
+    return (
+        request["intent"] == "add"
+        and bool(request["items"])
+        and not any(str(data.get("place") or "").strip() for data in request["items"])
+    )
+
+
+def _merged(requests: list[dict]) -> list[dict]:
+    """Back-to-back adds that name no place are one add.
+
+    A model may read "two packets of milk and six eggs" as two adds; as one,
+    a single "Where are you keeping the milk and eggs?" covers both. An add
+    with a place is left alone, so it is still saved before the next, as said.
+    """
+    out: list[dict] = []
+    for request in requests:
+        if out and _unplaced_add(out[-1]) and _unplaced_add(request):
+            out[-1] = {**out[-1], "items": out[-1]["items"] + request["items"]}
+        else:
+            out.append(request)
     return out
+
+
+def planned_requests(reading: dict, asked: str, answering: bool) -> list[dict]:
+    """The requests the skill acts on in a reading.
+
+    While a follow-up question is being answered, they are the reading's
+    requests. Otherwise a place given for an item no request names is that
+    item put away (or used, after "What else did you use up?"): a model may
+    read "I kept the jam in the pantry, and where are the eggs" as a place
+    for the jam and a find, and dropping the jam would lose it unsaid.
+    """
+    requests = _requests(reading)
+    if answering:
+        return requests
+    named = [str(data.get("name") or "") for r in requests for data in r["items"]]
+    named += [r["target"] for r in requests]
+    loose = [
+        {
+            "name": item.strip(),
+            "quantity": None,
+            "unit": "",
+            "place": place.strip(),
+            "category": "Other",
+            "all": False,
+        }
+        for item, place in _placed(reading)
+        if item.strip()
+        and place.strip()
+        and not any(same_name(item, name) for name in named if name.strip())
+    ]
+    if not loose:
+        return requests
+    intent = "use" if asked == NEXT_REMOVE else "add"
+    return [{"intent": intent, "items": loose, "target": ""}, *requests]
 
 
 def _placed(reading: dict) -> list[tuple[str, str]]:
@@ -245,8 +303,8 @@ def _items(request: dict) -> list[Pending]:
     return [p for p in items if p.name]
 
 
-def _writes(reading: dict) -> bool:
-    return any(r["intent"] in ("add", "use") for r in _requests(reading))
+def _writes(requests: list[dict]) -> bool:
+    return any(r["intent"] in ("add", "use") for r in requests)
 
 
 # What else an answer can ask for, run once its question is settled. An undo
@@ -503,7 +561,7 @@ class _Turn:
             if q is not None:
                 # The question stands, so the answer can be said again.
                 return self.listen(f"{UNREACHABLE} {q.prompt}")
-            if _writes(reading):
+            if _writes(planned_requests(reading, self.attrs.get(ASKED) or REPROMPT, False)):
                 return self.listen(f"{UNREACHABLE} {NOT_SAVED}")
             return self.listen(UNREACHABLE, REPROMPT)
 
@@ -511,9 +569,10 @@ class _Turn:
         q = self.question
         if q is not None:
             return self.act_on_question(q, reading, words)
-        # With no question waiting, an answer or places are the model's
-        # invention: only the requests count.
-        return self.run(_requests(reading))
+        # With no question waiting, an answer is the model's invention, and
+        # a place counts only for an item no request names.
+        asked = self.attrs.get(ASKED) or REPROMPT
+        return self.run(planned_requests(reading, asked, answering=False))
 
     def act_on_question(self, q: Question, reading: dict, words: str = ""):
         extra = _extras(q, _requests(reading))

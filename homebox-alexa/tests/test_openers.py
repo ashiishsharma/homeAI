@@ -49,6 +49,8 @@ def test_control_words(text, kind):
         "undo the rice",
         "yes in the fridge",
         "no not the fridge",
+        "no, put it in the attic",
+        "nah, leave it",
         "help me find the drill",
         "",
         "   ",
