@@ -280,3 +280,120 @@ def test_deleting_something_already_gone_is_not_an_error(settings):
     client.delete("gone")
     with pytest.raises(HomeboxUnavailable):
         client.delete("broken")
+
+
+# An item as GET /entities/{id} returns it, with fields set in the web UI.
+FULL = {
+    "id": "c",
+    "name": "Chilli",
+    "description": "",
+    "quantity": 100,
+    "notes": "from the market",
+    "purchasePrice": 40,
+    "purchaseFrom": "Sabzi mandi",
+    "purchaseDate": "2026-12-01T00:00:00Z",
+    "insured": False,
+    "archived": False,
+    "assetId": "000-001",
+    "serialNumber": "",
+    "modelNumber": "",
+    "manufacturer": "",
+    "lifetimeWarranty": False,
+    "warrantyExpires": "0001-01-01T00:00:00Z",
+    "warrantyDetails": "",
+    "soldTo": "",
+    "soldPrice": 0,
+    "soldNotes": "",
+    "soldDate": "0001-01-01T00:00:00Z",
+    "syncChildEntityLocations": False,
+    "fields": [
+        {
+            "id": "f1",
+            "type": "text",
+            "name": "Unit",
+            "textValue": "g",
+            "numberValue": 0,
+            "booleanValue": False,
+        }
+    ],
+    "tags": [{"id": "t1", "name": "Groceries"}],
+    "parent": {"id": "fridge", "name": "Refrigerator"},
+    "location": {"id": "fridge", "name": "Refrigerator"},
+    "entityType": {"id": "item-type", "isLocation": False},
+    "attachments": [{"id": "a1"}],
+    "createdAt": "x",
+    "updatedAt": "y",
+    "children": [],
+    "imageId": "",
+    "thumbnailId": "",
+    "itemCount": 0,
+    "totalPrice": 0,
+}
+# repo.EntityUpdate in v0.27.1's swagger: everything a PUT may carry.
+UPDATE_KEYS = {
+    "archived",
+    "assetId",
+    "description",
+    "entityTypeId",
+    "fields",
+    "id",
+    "insured",
+    "lifetimeWarranty",
+    "locationId",
+    "manufacturer",
+    "modelNumber",
+    "name",
+    "notes",
+    "parentId",
+    "purchaseDate",
+    "purchaseFrom",
+    "purchasePrice",
+    "quantity",
+    "serialNumber",
+    "soldDate",
+    "soldNotes",
+    "soldPrice",
+    "soldTo",
+    "syncChildEntityLocations",
+    "tagIds",
+    "warrantyDetails",
+    "warrantyExpires",
+}
+
+
+@respx.mock
+def test_rename_item_writes_back_every_field_with_only_the_name_changed(settings):
+    """PUT clears what it isn't sent, so the item is written back whole."""
+    respx.get(f"{API}/entities/c").mock(return_value=httpx.Response(200, json=FULL))
+    put = respx.put(f"{API}/entities/c").mock(return_value=httpx.Response(200, json={}))
+
+    HomeboxClient(settings).rename_item("c", "green chilli")
+
+    body = json.loads(put.calls.last.request.content)
+    assert set(body) <= UPDATE_KEYS
+    assert body["name"] == "Green chilli"
+    assert body["tagIds"] == ["t1"]
+    assert body["parentId"] == "fridge"
+    assert body["entityTypeId"] == "item-type"
+    assert body["fields"] == FULL["fields"]
+    for key in (
+        "id",
+        "quantity",
+        "notes",
+        "purchasePrice",
+        "purchaseFrom",
+        "purchaseDate",
+        "assetId",
+        "warrantyExpires",
+        "soldDate",
+    ):
+        assert body[key] == FULL[key]
+
+
+@respx.mock
+def test_rename_item_failure_is_unavailable(settings):
+    respx.get(f"{API}/entities/c").mock(return_value=httpx.Response(200, json=FULL))
+    respx.put(f"{API}/entities/c").mock(return_value=httpx.Response(500))
+
+    with pytest.raises(HomeboxUnavailable):
+        HomeboxClient(settings).rename_item("c", "green chilli")
