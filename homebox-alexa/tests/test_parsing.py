@@ -85,7 +85,7 @@ def test_response_format_is_a_strict_reading_schema():
 
 
 def test_intents_are_the_spec_list():
-    assert INTENTS == ("add", "use", "list", "find", "undo", "done", "help", "other")
+    assert INTENTS == ("add", "use", "list", "find", "rename", "undo", "done", "help", "other")
 
 
 def test_categories_are_the_spec_list():
@@ -198,3 +198,31 @@ def test_read_sentence_reports_the_reading_and_failures():
     off = read_sentence(_Stub(Completion(text="nonsense")), "s", "", [], [], Deadline(5))
     assert off["ok"] is False
     assert off["reason"] == "off-schema"
+
+
+def test_rename_is_a_known_intent_in_the_schema_and_prompt():
+    assert "rename" in INTENTS
+    request = RESPONSE_FORMAT["json_schema"]["schema"]["properties"]["requests"]["items"]
+    assert "rename" in request["properties"]["intent"]["enum"]
+    system = build_messages("x", "", [], [])[0]["content"]
+    assert "- rename:" in system
+    # One plain line and no example: qwen2.5:7b is swayed by examples.
+    line = next(row for row in system.splitlines() if row.startswith("- rename:"))
+    assert '"' not in line
+    assert "rename" not in system.split("Examples")[1]
+
+
+def test_a_rename_reading_keeps_its_item_and_new_name():
+    reply = json.dumps(
+        {
+            "answer": "",
+            "places": [],
+            "requests": [
+                {"intent": "rename", "items": [_item(name="chilli")], "target": "green chilli"}
+            ],
+        }
+    )
+    reading = read_reply(reply)
+    assert reading.requests[0].intent == "rename"
+    assert reading.requests[0].items[0].name == "chilli"
+    assert reading.requests[0].target == "green chilli"

@@ -5,7 +5,7 @@ control word (``openers.control``: stop, continue, yes, no, undo, that's
 all, help) goes through the Redis queue to the worker, where the model reads
 it, with what was just asked, into a reading: the answer to a waiting
 question, a place per item, and the requests made (add, use, list, find,
-undo, done, help, other). Everything else runs here, synchronously, against
+rename, undo, done, help, other). Everything else runs here, synchronously, against
 Homebox: the inventory rules, the follow-up questions, finding, listing and
 undo.
 
@@ -242,6 +242,40 @@ def _asks_undo(said: str) -> bool:
     )
 
 
+# Words a sentence asking to rename something has; "naam" and "badlo" are
+# Hindi ("chilli ka naam green chilli kar do").
+_RENAME_WORDS = frozenset(
+    [
+        "rename",
+        "renamed",
+        "name",
+        "named",
+        "naam",
+        "call",
+        "called",
+        "change",
+        "changed",
+        "correct",
+        "corrected",
+        "correction",
+        "actually",
+        "instead",
+        "spelling",
+        "spelled",
+        "spelt",
+        "badlo",
+        "badal",
+    ]
+)
+
+
+def _asks_rename(said: str) -> bool:
+    """Whether what was said could be asking to rename something. Not known
+    (empty) counts as yes."""
+    text = said.lower()
+    return not text.strip() or bool(_RENAME_WORDS.intersection(re.findall(r"[a-z]+", text)))
+
+
 def _requests(reading: dict, said: str = "") -> list[dict]:
     """A reading of ``said``, its requests each made safe to act on.
 
@@ -249,7 +283,8 @@ def _requests(reading: dict, said: str = "") -> list[dict]:
     model said: anything that isn't a request is skipped, and an unknown
     intent is ``other``. An undo needs a word for one in what was said:
     qwen2.5:7b read "I put the empty suitcase in the attic" as an undo and
-    an add, which took back the sentence before.
+    an add, which took back the sentence before. A rename likewise needs a
+    word for one, so a misread add can't rename anything.
     """
     out = []
     for data in reading.get("requests") or []:
@@ -257,6 +292,8 @@ def _requests(reading: dict, said: str = "") -> list[dict]:
             continue
         intent = str(data.get("intent") or "").strip().lower()
         if intent == "undo" and not _asks_undo(said):
+            continue
+        if intent == "rename" and not _asks_rename(said):
             continue
         request = {
             "intent": intent if intent in INTENTS else "other",
@@ -427,12 +464,12 @@ def _items(request: dict) -> list[Pending]:
 
 
 def _writes(requests: list[dict]) -> bool:
-    return any(r["intent"] in ("add", "use") for r in requests)
+    return any(r["intent"] in ("add", "use", "rename") for r in requests)
 
 
 # What else an answer can ask for, run once its question is settled. An undo
 # or an "other" in an answer is noise around the answer, so it is dropped.
-_EXTRA_INTENTS = ("add", "use", "list", "find", "done", "help")
+_EXTRA_INTENTS = ("add", "use", "rename", "list", "find", "done", "help")
 
 
 def _extras(q: Question, requests: list[dict]) -> list[dict]:
@@ -447,6 +484,13 @@ def _extras(q: Question, requests: list[dict]) -> list[dict]:
     for request in requests:
         if request["intent"] not in _EXTRA_INTENTS:
             continue
+        if request["intent"] == "rename" and q.kind == "rename":
+            # "change the one in the fridge to green chilli" restates the
+            # rename the which-one question is about; run again, it would
+            # rename the other one.
+            first = (request["items"] or [{}])[0]
+            if any(same_name(str(first.get("name") or ""), name) for name in waiting):
+                continue
         if request["intent"] in ("add", "use"):
             items = [
                 data
@@ -771,7 +815,7 @@ class _Turn:
                     finish_first = True
                 else:
                     lines.append(line)
-            elif request["intent"] in ("add", "use"):
+            elif request["intent"] in ("add", "use", "rename"):
                 finish_first = True
         if finish_first:
             lines.append(FINISH_FIRST)
@@ -801,8 +845,8 @@ class _Turn:
         was queued behind the question.
         """
         self._record(outcome)
-        if q.kind in ("add", "remove"):
-            # An add's or use's question belongs to a sentence whose record
+        if q.kind in ("add", "remove", "rename"):
+            # An add's, use's or rename's question belongs to a sentence whose record
             # has started, in this session or (resumed) in the one before.
             self.attrs[STARTED] = True
         queued = list(self.attrs.get(QUEUED) or [])
@@ -827,11 +871,11 @@ class _Turn:
         Each is applied and read back in turn. One that raises a question
         stops there, and the rest wait in ``queued`` until it is answered.
         Undo covers the sentence whole: a new sentence starts a new record
-        at its first add or use, and what runs after an answer (``fresh``
+        at its first add, use or rename, and what runs after an answer (``fresh``
         false, ``said`` its read-back) adds to the record of the sentence it
         answered, if that sentence started one (``started``); a sentence
         that so far only listed hasn't. The follow-up is the last add's or
-        use's, else "Anything else?" after a find, a listing or an undo.
+        use's, else "Anything else?" after a find, a listing, a rename or an undo.
         """
         spoken = list(said or [])
         if not requests and not spoken:
@@ -858,6 +902,20 @@ class _Turn:
                         outcome = self.engine.add(items, self.attrs.get(LAST_PLACE))
                     else:
                         outcome = self.engine.remove(items)
+                elif intent == "rename":
+                    items = _items(request)
+                    if not items:
+                        spoken.append(NO_ITEMS_LINE)
+                        continue
+                    if not target:
+                        spoken.append(CAUGHT_NOTHING)
+                        continue
+                    if not started:
+                        self.attrs[UNDO] = []
+                        self.attrs[STARTED] = started = True
+                    follow = follow or ANYTHING_ELSE
+                    items[0].new_name = target
+                    outcome = self.engine.rename(items[0])
                 elif intent in ("list", "find"):
                     if not target:
                         spoken.append(CAUGHT_NOTHING)
@@ -1007,7 +1065,7 @@ def _user_id(handler_input: HandlerInput) -> str | None:
 def _unsaved_note(attributes: dict) -> dict | None:
     """What a session is leaving unsaved, or None.
 
-    A job still pending, or a question about an add or use-up sentence,
+    A job still pending, or a question about an add, use-up or rename,
     with whatever of the sentence was queued behind it. A listing question
     with nothing queued saves nothing, so leaving it loses nothing.
     """
@@ -1015,7 +1073,7 @@ def _unsaved_note(attributes: dict) -> dict | None:
     job = attributes.get(PENDING_JOB)
     question = attributes.get(QUESTION)
     queued = list(attributes.get(QUEUED) or [])
-    if question and question.get("kind") not in ("add", "remove") and not queued:
+    if question and question.get("kind") not in ("add", "remove", "rename") and not queued:
         question = None
     if not said or not (job or question):
         return None

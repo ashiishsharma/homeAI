@@ -33,8 +33,9 @@ from dataclasses import dataclass
 import httpx
 
 from .config import get_settings
+from .engine import display
 from .homebox import HomeboxClient, HomeboxUnavailable
-from .matching import match_places, place_phrase
+from .matching import match_places, place_phrase, same_name
 from .records import Place
 from .skill import OPEN_QUESTIONS, planned_requests, with_place_said
 
@@ -92,7 +93,9 @@ def place_of(said: str, places: list[Place]) -> str:
 def places_of(reading: dict, asked: str, places: list[Place], said: str = "") -> list[str]:
     """The place each of ``intents_of``'s intents names, in the same order:
     the answer's (one per item when each has its own), each add's or use's
-    items', each listing's; "" for an intent that names none."""
+    items', each listing's; "" for an intent that names none. A rename has
+    what it renames to what instead, "chilli>green chilli", so a reading
+    with the names swapped doesn't pass."""
     follow_up = bool(asked) and asked not in OPEN_QUESTIONS
     out = []
     if follow_up and (reading.get("answer") or reading.get("places")):
@@ -108,16 +111,30 @@ def places_of(reading: dict, asked: str, places: list[Place], said: str = "") ->
             out.append("+".join(dict.fromkeys(each)))
         elif request["intent"] == "list":
             out.append(place_of(request["target"], places))
+        elif request["intent"] == "rename":
+            old = str((request["items"] or [{}])[0].get("name") or "")
+            out.append(f"{display(old).lower()}>{display(request['target']).lower()}")
         else:
             out.append("")
     return out
 
 
 def _agrees(expected: list[str], got: list[str]) -> bool:
-    """A token with a place must match exactly; one without, by intent."""
+    """A token with a place must match exactly; one without, by intent. A
+    rename's names match as the skill matches them ("Chillies" is chilli)."""
     if len(expected) != len(got):
         return False
-    return all(e == g if "@" in e else e == g.split("@")[0] for e, g in zip(expected, got))
+    return all(_token_agrees(e, g) for e, g in zip(expected, got))
+
+
+def _token_agrees(e: str, g: str) -> bool:
+    if "@" not in e:
+        return e == g.split("@")[0]
+    if not e.startswith("rename@") or not g.startswith("rename@"):
+        return e == g
+    old_e, _, new_e = e.removeprefix("rename@").partition(">")
+    old_g, _, new_g = g.removeprefix("rename@").partition(">")
+    return same_name(old_e, old_g) and same_name(new_e, new_g)
 
 
 def _read(client: httpx.Client, url: str, case: Case) -> tuple[list[str] | str, dict | None]:

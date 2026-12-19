@@ -34,8 +34,11 @@ from homebox_alexa.skill import (
     UNCLEAR,
     UNREACHABLE,
     WELCOME,
+    _unsaved_note,
     build_skill,
 )
+from homebox_alexa.skill import QUESTION as QUESTION_KEY
+from homebox_alexa.skill import SAID as SAID_KEY
 
 PLACE_NAMES = [
     "Almirah",
@@ -1855,3 +1858,155 @@ def test_nothing_unsaved_leaves_nothing_to_tell(skill, session, store):
     session.end()
 
     assert Session(skill).launch().speech == WELCOME
+
+
+# --- renaming ------------------------------------------------------------------
+
+RENAME = reading(request("rename", item("chilli", place="fridge"), target="green chilli"))
+
+
+def test_a_rename_is_read_back_and_undone(session, store, hb):
+    cid = hb.add_item("Chilli", 1, "fridge")
+
+    turn, _ = with_worker(
+        store, RENAME, lambda: session.answer("change the chilli in the fridge to green chilli")
+    )
+    assert turn.speech == f"Renamed the chilli in the refrigerator to green chilli. {ANYTHING_ELSE}"
+    assert hb.item_map[cid].name == "Green chilli"
+
+    turn = session.answer("undo that")
+    assert turn.speech == f"Undone. The green chilli is called chilli again. {ANYTHING_ELSE}"
+    assert hb.item_map[cid].name == "Chilli"
+
+
+def test_a_rename_without_a_renaming_word_is_not_acted_on(session, store, hb):
+    # The model may read a plain add as a rename; only a sentence asking
+    # for one renames anything.
+    cid = hb.add_item("Chilli", 1, "fridge")
+
+    turn, _ = with_worker(store, RENAME, lambda: session.answer("I bought green chilli"))
+
+    assert turn.speech == UNCLEAR
+    assert hb.item_map[cid].name == "Chilli"
+    assert hb.writes == []
+
+
+def test_a_rename_in_two_places_asks_which(session, store, hb):
+    hb.add_item("Chilli", 1, "fridge")
+    rack = hb.add_item("Chilli", 1, "rack")
+    rename = reading(request("rename", item("chilli"), target="green chilli"))
+
+    turn, _ = with_worker(store, rename, lambda: session.answer("rename chilli to green chilli"))
+    assert turn.speech == "The chilli in the refrigerator or the kitchen rack?"
+
+    turn, _ = with_worker(
+        store, reading(answer="the kitchen rack"), lambda: session.answer("the kitchen rack")
+    )
+    assert turn.speech == f"Renamed the chilli in the kitchen rack to green chilli. {ANYTHING_ELSE}"
+    assert hb.item_map[rack].name == "Green chilli"
+
+
+def test_a_rename_while_a_question_waits_is_told_to_wait(session, store, hb):
+    hb.add_item("Chilli", 1, "fridge")
+    with_worker(
+        store, reading(request("add", item("butter", 1))), lambda: session.answer("I bought butter")
+    )
+
+    turn, _ = with_worker(
+        store, RENAME, lambda: session.answer("change the chilli to green chilli")
+    )
+
+    assert turn.speech == f"{FINISH_FIRST} Where are you keeping the butter?"
+    assert not any(write[0] == "rename_item" for write in hb.writes)
+
+
+def test_a_rename_with_a_no_runs_once_the_question_is_dropped(session, store, hb):
+    hb.add_item("Chilli", 1, "fridge")
+    with_worker(
+        store, reading(request("add", item("butter", 1))), lambda: session.answer("I bought butter")
+    )
+    no_and_rename = reading(request("rename", item("chilli"), target="green chilli"), answer="no")
+
+    turn, _ = with_worker(
+        store, no_and_rename, lambda: session.answer("no, but change the chilli to green chilli")
+    )
+
+    assert turn.speech == (
+        f"{LEFT_OUT} Renamed the chilli in the refrigerator to green chilli. {ANYTHING_ELSE}"
+    )
+
+
+def test_a_rename_and_an_add_in_one_sentence_both_run(session, store, hb):
+    hb.add_item("Chilli", 1, "fridge")
+    both = reading(
+        request("rename", item("chilli"), target="green chilli"),
+        request("add", item("onion", 1, place="kitchen rack")),
+    )
+
+    turn, _ = with_worker(
+        store,
+        both,
+        lambda: session.answer("change chilli to green chilli and I bought an onion for the rack"),
+    )
+
+    assert turn.speech.startswith("Renamed the chilli in the refrigerator to green chilli. ")
+    assert "Saved 1 onion" in turn.speech
+    assert turn.speech.endswith(NEXT_ADD)
+
+
+def test_homebox_down_while_reading_a_rename_says_not_saved(session, store, hb):
+    hb.add_item("Chilli", 1, "fridge")
+    thread, _ = worker_replies(store, RENAME, before_publish=lambda: setattr(hb, "fail", True))
+
+    turn = session.answer("change the chilli to green chilli")
+    thread.join(3)
+
+    assert turn.speech == f"{UNREACHABLE} {NOT_SAVED}"
+
+
+def test_a_rename_question_left_unanswered_is_noted():
+    question = {
+        "type": "which_item",
+        "kind": "rename",
+        "items": [],
+        "prompt": "The chilli in the refrigerator or the kitchen rack?",
+        "options": [],
+        "subject": "0",
+    }
+
+    note = _unsaved_note({SAID_KEY: "rename chilli to green chilli", QUESTION_KEY: question})
+
+    assert note is not None
+    assert note["question"] == question
+
+
+@pytest.mark.parametrize(
+    "reply_reading",
+    [
+        # Seen in review: the restated rename ran again and renamed the other one.
+        reading(
+            request("rename", item("chilli", place="Refrigerator"), target="green chilli"),
+            answer="Refrigerator",
+        ),
+        reading(request("rename", item("chilli", place="Refrigerator"), target="green chilli")),
+    ],
+)
+def test_a_which_answer_restating_the_rename_renames_only_the_one_chosen(
+    session, store, hb, reply_reading
+):
+    fridge = hb.add_item("Chilli", 1, "fridge")
+    rack = hb.add_item("Chilli", 1, "rack")
+    rename = reading(request("rename", item("chilli"), target="green chilli"))
+    with_worker(store, rename, lambda: session.answer("rename chilli to green chilli"))
+
+    turn, _ = with_worker(
+        store,
+        reply_reading,
+        lambda: session.answer("change the one in the refrigerator to green chilli"),
+    )
+
+    assert turn.speech == (
+        f"Renamed the chilli in the refrigerator to green chilli. {ANYTHING_ELSE}"
+    )
+    assert hb.item_map[fridge].name == "Green chilli"
+    assert hb.item_map[rack].name == "Chilli"

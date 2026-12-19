@@ -7,8 +7,10 @@ hierarchy. Things worth knowing, all from v0.27.1's swagger:
 - An item's place is its ``parentId``.
 - ``POST /entities`` cannot set custom fields, so an item's unit (the
   custom text field "Unit") is written by a follow-up ``PUT``.
-- ``PUT`` replaces the whole entity: fields it omits are cleared. It is only
-  ever sent for an item this client has just created.
+- ``PUT`` replaces the whole entity: fields it omits are cleared. It is sent
+  for an item this client has just created, or to rename one, and then only
+  after reading the item back whole (``rename_item``): the same round trip
+  the web UI makes. ``PATCH`` can't change a name.
 - Every quantity change uses ``PATCH {id, quantity}``, which touches
   nothing else -- so notes or prices added in the web UI survive.
 - API keys (``hb_...``) expire after 30 days unless created with an explicit
@@ -29,6 +31,35 @@ log = logging.getLogger(__name__)
 
 _PAGE_SIZE = 500
 UNIT_FIELD = "Unit"
+# What an item read back (repo.EntityOut) and a PUT (repo.EntityUpdate) share
+# in v0.27.1's swagger, copied as they are. tags, parent and entityType are
+# read as objects and written as ids.
+_UPDATE_KEYS = (
+    "archived",
+    "assetId",
+    "description",
+    "fields",
+    "id",
+    "insured",
+    "lifetimeWarranty",
+    "locationId",
+    "manufacturer",
+    "modelNumber",
+    "name",
+    "notes",
+    "purchaseDate",
+    "purchaseFrom",
+    "purchasePrice",
+    "quantity",
+    "serialNumber",
+    "soldDate",
+    "soldNotes",
+    "soldPrice",
+    "soldTo",
+    "syncChildEntityLocations",
+    "warrantyDetails",
+    "warrantyExpires",
+)
 
 
 class HomeboxUnavailable(Exception):
@@ -198,6 +229,29 @@ class HomeboxClient:
 
     def set_quantity(self, item_id: str, quantity: float) -> None:
         self._request("PATCH", f"/entities/{item_id}", json={"id": item_id, "quantity": quantity})
+
+    def rename_item(self, item_id: str, name: str) -> None:
+        """Give an item a new name and change nothing else.
+
+        PATCH can't set a name and PUT clears every field it isn't sent, so
+        the item is read whole and written back with only its name changed:
+        notes, prices, its unit and its tags as set in the web UI survive.
+        Anything less than the item read back whole is never written, since
+        a PUT of it would clear the rest. The name is written as given.
+        """
+        entity = self._json("GET", f"/entities/{item_id}")
+        if not isinstance(entity, dict) or entity.get("id") != item_id or "quantity" not in entity:
+            raise HomeboxUnavailable(f"item {item_id} was not read back whole; not renamed")
+        body = {key: entity[key] for key in _UPDATE_KEYS if key in entity}
+        if entity.get("tags") is not None:
+            body["tagIds"] = [tag["id"] for tag in entity["tags"] if tag.get("id")]
+        if (entity.get("parent") or {}).get("id"):
+            body["parentId"] = entity["parent"]["id"]
+        if (entity.get("entityType") or {}).get("id"):
+            body["entityTypeId"] = entity["entityType"]["id"]
+        body["id"] = item_id
+        body["name"] = name
+        self._request("PUT", f"/entities/{item_id}", json=body)
 
     def delete(self, entity_id: str) -> None:
         # Undo and rollback are retried after a failure, and the first try
