@@ -484,6 +484,13 @@ def _extras(q: Question, requests: list[dict]) -> list[dict]:
     for request in requests:
         if request["intent"] not in _EXTRA_INTENTS:
             continue
+        if request["intent"] == "rename" and q.kind == "rename":
+            # "change the one in the fridge to green chilli" restates the
+            # rename the which-one question is about; run again, it would
+            # rename the other one.
+            first = (request["items"] or [{}])[0]
+            if any(same_name(str(first.get("name") or ""), name) for name in waiting):
+                continue
         if request["intent"] in ("add", "use"):
             items = [
                 data

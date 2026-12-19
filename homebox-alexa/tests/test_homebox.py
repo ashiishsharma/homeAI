@@ -84,7 +84,8 @@ def test_items_skips_locations_and_reads_every_page(settings):
 def test_unit_is_read_from_the_custom_field(settings):
     respx.get(f"{API}/entities/m").mock(
         return_value=httpx.Response(
-            200, json={"id": "m", "fields": [{"name": "Unit", "type": "text", "textValue": "packet"}]}
+            200,
+            json={"id": "m", "fields": [{"name": "Unit", "type": "text", "textValue": "packet"}]},
         )
     )
     respx.get(f"{API}/entities/d").mock(
@@ -367,7 +368,7 @@ def test_rename_item_writes_back_every_field_with_only_the_name_changed(settings
     respx.get(f"{API}/entities/c").mock(return_value=httpx.Response(200, json=FULL))
     put = respx.put(f"{API}/entities/c").mock(return_value=httpx.Response(200, json={}))
 
-    HomeboxClient(settings).rename_item("c", "green chilli")
+    HomeboxClient(settings).rename_item("c", "Green chilli")
 
     body = json.loads(put.calls.last.request.content)
     assert set(body) <= UPDATE_KEYS
@@ -397,3 +398,26 @@ def test_rename_item_failure_is_unavailable(settings):
 
     with pytest.raises(HomeboxUnavailable):
         HomeboxClient(settings).rename_item("c", "green chilli")
+
+
+@pytest.mark.parametrize("read_back", [None, {}, {"id": "other", "quantity": 1}])
+@respx.mock
+def test_rename_item_never_puts_without_the_item_read_back_whole(settings, read_back):
+    # A PUT of less than the whole item would clear what it isn't sent.
+    respx.get(f"{API}/entities/c").mock(return_value=httpx.Response(200, json=read_back))
+    put = respx.put(f"{API}/entities/c").mock(return_value=httpx.Response(200, json={}))
+
+    with pytest.raises(HomeboxUnavailable):
+        HomeboxClient(settings).rename_item("c", "Green chilli")
+    assert put.call_count == 0
+
+
+@respx.mock
+def test_rename_item_writes_the_name_as_given(settings):
+    # Undo puts a name back exactly, "iPad charger" included.
+    respx.get(f"{API}/entities/c").mock(return_value=httpx.Response(200, json=FULL))
+    put = respx.put(f"{API}/entities/c").mock(return_value=httpx.Response(200, json={}))
+
+    HomeboxClient(settings).rename_item("c", "iPad charger")
+
+    assert json.loads(put.calls.last.request.content)["name"] == "iPad charger"

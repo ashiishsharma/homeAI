@@ -236,8 +236,12 @@ class HomeboxClient:
         PATCH can't set a name and PUT clears every field it isn't sent, so
         the item is read whole and written back with only its name changed:
         notes, prices, its unit and its tags as set in the web UI survive.
+        Anything less than the item read back whole is never written, since
+        a PUT of it would clear the rest. The name is written as given.
         """
-        entity = self._json("GET", f"/entities/{item_id}") or {}
+        entity = self._json("GET", f"/entities/{item_id}")
+        if not isinstance(entity, dict) or entity.get("id") != item_id or "quantity" not in entity:
+            raise HomeboxUnavailable(f"item {item_id} was not read back whole; not renamed")
         body = {key: entity[key] for key in _UPDATE_KEYS if key in entity}
         if entity.get("tags") is not None:
             body["tagIds"] = [tag["id"] for tag in entity["tags"] if tag.get("id")]
@@ -246,7 +250,7 @@ class HomeboxClient:
         if (entity.get("entityType") or {}).get("id"):
             body["entityTypeId"] = entity["entityType"]["id"]
         body["id"] = item_id
-        body["name"] = name[:1].upper() + name[1:]
+        body["name"] = name
         self._request("PUT", f"/entities/{item_id}", json=body)
 
     def delete(self, entity_id: str) -> None:

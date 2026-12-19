@@ -113,9 +113,8 @@ class FakeHomebox:
 
     def rename_item(self, item_id: str, name: str) -> None:
         self._check_write()
-        stored = name[:1].upper() + name[1:]
-        self.item_map[item_id].name = stored
-        self.writes.append(("rename_item", item_id, stored))
+        self.item_map[item_id].name = name
+        self.writes.append(("rename_item", item_id, name))
 
     def delete(self, entity_id: str) -> None:
         self._check_write()

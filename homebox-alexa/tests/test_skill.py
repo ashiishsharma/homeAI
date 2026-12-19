@@ -1978,3 +1978,35 @@ def test_a_rename_question_left_unanswered_is_noted():
 
     assert note is not None
     assert note["question"] == question
+
+
+@pytest.mark.parametrize(
+    "reply_reading",
+    [
+        # Seen in review: the restated rename ran again and renamed the other one.
+        reading(
+            request("rename", item("chilli", place="Refrigerator"), target="green chilli"),
+            answer="Refrigerator",
+        ),
+        reading(request("rename", item("chilli", place="Refrigerator"), target="green chilli")),
+    ],
+)
+def test_a_which_answer_restating_the_rename_renames_only_the_one_chosen(
+    session, store, hb, reply_reading
+):
+    fridge = hb.add_item("Chilli", 1, "fridge")
+    rack = hb.add_item("Chilli", 1, "rack")
+    rename = reading(request("rename", item("chilli"), target="green chilli"))
+    with_worker(store, rename, lambda: session.answer("rename chilli to green chilli"))
+
+    turn, _ = with_worker(
+        store,
+        reply_reading,
+        lambda: session.answer("change the one in the refrigerator to green chilli"),
+    )
+
+    assert turn.speech == (
+        f"Renamed the chilli in the refrigerator to green chilli. {ANYTHING_ELSE}"
+    )
+    assert hb.item_map[fridge].name == "Green chilli"
+    assert hb.item_map[rack].name == "Chilli"

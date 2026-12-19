@@ -120,3 +120,13 @@ def test_taking_back_a_rename_never_deletes_the_item(hb):
     Engine(hb)._rollback([op])
 
     assert hb.item_map[cid].name == "Chilli"
+
+
+def test_undo_puts_back_a_name_typed_in_lower_case_exactly(hb):
+    cid = hb.add_item("iPad charger", 1, "rack")
+    engine = Engine(hb)
+    out = engine.rename(Pending(name="ipad charger", new_name="white charger"))
+
+    assert hb.item_map[cid].name == "White charger"
+    engine.undo(out.undo)
+    assert hb.item_map[cid].name == "iPad charger"

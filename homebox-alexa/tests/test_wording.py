@@ -10,7 +10,7 @@ import respx
 
 from homebox_alexa.config import get_settings
 from homebox_alexa.records import Place
-from homebox_alexa.wording import Case, intents_of, load_cases, main, place_of, places_of
+from homebox_alexa.wording import Case, _agrees, intents_of, load_cases, main, place_of, places_of
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -400,3 +400,10 @@ def test_a_rename_counts_only_when_the_sentence_asks_for_one(said, expected):
         "requests": [{"intent": "rename", "items": [{"name": "chilli"}], "target": "green chilli"}],
     }
     assert intents_of(reading, "Anything else?", said) == expected
+
+
+def test_a_rename_token_matches_names_as_the_skill_does():
+    # The model is told the household's names: a stored "Chillis" is the chilli.
+    assert _agrees(["rename@chilli>green chilli"], ["rename@chillis>green chilli"])
+    assert not _agrees(["rename@chilli>green chilli"], ["rename@green chilli>chilli"])
+    assert not _agrees(["rename@chilli>green chilli"], ["rename@chilli>red chilli"])

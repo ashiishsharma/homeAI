@@ -798,7 +798,9 @@ class Engine:
                     f"You already have {said} in {where}, so I've left the {old} as it is."
                 )
             )
-        self.hb.rename_item(item.id, new)
+        # Stored like a new item, capitalised; undo writes the old name back
+        # exactly as it was ("iPad charger").
+        self.hb.rename_item(item.id, new[:1].upper() + new[1:])
         undo = [{"op": "rename", "id": item.id, "name": said, "before": item.name}]
         return Outcome(speech=clean(f"Renamed the {old} in {where} to {said}."), undo=undo)
 

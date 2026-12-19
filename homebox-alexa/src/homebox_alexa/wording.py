@@ -35,7 +35,7 @@ import httpx
 from .config import get_settings
 from .engine import display
 from .homebox import HomeboxClient, HomeboxUnavailable
-from .matching import match_places, place_phrase
+from .matching import match_places, place_phrase, same_name
 from .records import Place
 from .skill import OPEN_QUESTIONS, planned_requests, with_place_said
 
@@ -120,10 +120,21 @@ def places_of(reading: dict, asked: str, places: list[Place], said: str = "") ->
 
 
 def _agrees(expected: list[str], got: list[str]) -> bool:
-    """A token with a place must match exactly; one without, by intent."""
+    """A token with a place must match exactly; one without, by intent. A
+    rename's names match as the skill matches them ("Chillies" is chilli)."""
     if len(expected) != len(got):
         return False
-    return all(e == g if "@" in e else e == g.split("@")[0] for e, g in zip(expected, got))
+    return all(_token_agrees(e, g) for e, g in zip(expected, got))
+
+
+def _token_agrees(e: str, g: str) -> bool:
+    if "@" not in e:
+        return e == g.split("@")[0]
+    if not e.startswith("rename@") or not g.startswith("rename@"):
+        return e == g
+    old_e, _, new_e = e.removeprefix("rename@").partition(">")
+    old_g, _, new_g = g.removeprefix("rename@").partition(">")
+    return same_name(old_e, old_g) and same_name(new_e, new_g)
 
 
 def _read(client: httpx.Client, url: str, case: Case) -> tuple[list[str] | str, dict | None]:
