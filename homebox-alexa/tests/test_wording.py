@@ -94,6 +94,10 @@ def test_the_shipped_cases_cover_the_spec():
     assert any(c.expected == ["other"] for c in cases)
     intents = {intent for c in cases for intent in c.expected}
     assert {"add", "use", "list", "find", "undo", "done", "help", "other", "answer"} <= intents
+    assert "rename" in {intent.split("@")[0] for intent in intents}
+    # Scored on what is renamed to what, so swapped names can't pass.
+    renames = [c for c in cases if len(c.expected) == 1 and c.expected[0].startswith("rename@")]
+    assert len(renames) >= 4
     # An answer to each kind of question the engine asks.
     asked = " ".join(c.asked for c in cases if c.expected[0] == "answer")
     for question in ("Where", " or the ", "Should I add it?", "How many", "How much"):
@@ -365,3 +369,21 @@ def test_main_passes_when_every_case_matches(token, monkeypatch, capsys):
         "sys.stdin", io.StringIO("use,add | | I finished the milk and bought more\n")
     )
     assert main([]) == 0
+
+
+def test_a_rename_is_scored_on_what_is_renamed_to_what():
+    reading = {
+        "answer": "",
+        "places": [],
+        "requests": [
+            {
+                "intent": "rename",
+                "items": [{"name": "Chilli", "place": "Refrigerator"}],
+                "target": "the Green Chilli",
+            }
+        ],
+    }
+    said = "change the chilli in the fridge to green chilli"
+    assert places_of(reading, "What did you put away, use up, or want to find?", [], said) == [
+        "chilli>green chilli"
+    ]

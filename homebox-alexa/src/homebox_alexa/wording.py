@@ -33,6 +33,7 @@ from dataclasses import dataclass
 import httpx
 
 from .config import get_settings
+from .engine import display
 from .homebox import HomeboxClient, HomeboxUnavailable
 from .matching import match_places, place_phrase
 from .records import Place
@@ -92,7 +93,9 @@ def place_of(said: str, places: list[Place]) -> str:
 def places_of(reading: dict, asked: str, places: list[Place], said: str = "") -> list[str]:
     """The place each of ``intents_of``'s intents names, in the same order:
     the answer's (one per item when each has its own), each add's or use's
-    items', each listing's; "" for an intent that names none."""
+    items', each listing's; "" for an intent that names none. A rename has
+    what it renames to what instead, "chilli>green chilli", so a reading
+    with the names swapped doesn't pass."""
     follow_up = bool(asked) and asked not in OPEN_QUESTIONS
     out = []
     if follow_up and (reading.get("answer") or reading.get("places")):
@@ -108,6 +111,9 @@ def places_of(reading: dict, asked: str, places: list[Place], said: str = "") ->
             out.append("+".join(dict.fromkeys(each)))
         elif request["intent"] == "list":
             out.append(place_of(request["target"], places))
+        elif request["intent"] == "rename":
+            old = str((request["items"] or [{}])[0].get("name") or "")
+            out.append(f"{display(old).lower()}>{display(request['target']).lower()}")
         else:
             out.append("")
     return out
