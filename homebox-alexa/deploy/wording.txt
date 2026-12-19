@@ -1,0 +1,111 @@
+# The wording check: what the model should read each sentence as.
+#
+#   docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
+#
+# One case per line: expected | asked | sentence
+#   expected  comma-separated intents in order: add, use, list, find, undo,
+#             done, help, other; "answer" first when the sentence answers a
+#             follow-up question (an answer, or a place per item). After an
+#             open question ("Anything else?") an answer is ignored, as the
+#             skill ignores it.
+#   asked     what the assistant had just asked (the question alone, as the
+#             skill sends it); empty means nothing.
+#             An intent may add "@" and where the skill should end up:
+#             "add@store room almirah", or "which" (it asks which one), "new"
+#             (no such place) or "none" (no place said).
+# Without "@" the check compares intents only, never items or places. But the
+# model is told the household's place names, so a listing of a place the
+# household doesn't have may be read as a find: name places you have. The "@"
+# cases at the end need their places in Homebox (see there). Add a line whenever a real sentence is
+# misread.
+
+# --- adding -------------------------------------------------------------------
+add | What did you put away, use up, or want to find? | I bought two packets of milk and six eggs
+add | What did you put away, use up, or want to find? | I got a dozen eggs, both in the fridge
+add | What else did you buy? | a kilo of rice in the pantry
+add | What else did you buy? | kept two packets of milk in fridge
+add | What did you put away, use up, or want to find? | I have kept the drill in the attic
+add | What did you put away, use up, or want to find? | put the new saree in the bedroom almirah
+add | What did you put away, use up, or want to find? | brought one kg atta, kept it in the kitchen rack
+add | Anything else? | I've stored the winter jackets in the attic
+add | What did you put away, use up, or want to find? | added half a kilo of dahi to the fridge
+
+# --- using up -----------------------------------------------------------------
+use | What did you put away, use up, or want to find? | I finished the milk
+use | What did you put away, use up, or want to find? | I used two eggs
+use | What else did you use up? | some rice
+use | What did you put away, use up, or want to find? | we're out of curd
+use | What did you put away, use up, or want to find? | the paneer is finished
+use | Anything else? | I gave away the old drill
+use | What did you put away, use up, or want to find? | threw away the expired bread
+use | What did you put away, use up, or want to find? | took out 200 grams of dahi for the raita
+
+# --- listing a place ------------------------------------------------------------
+list | What did you put away, use up, or want to find? | what's in the refrigerator
+list | What did you put away, use up, or want to find? | what all I have in my kitchen
+list | Anything else? | what all items are there in the fridge
+list | What did you put away, use up, or want to find? | tell me what's kept in the attic
+list | What did you put away, use up, or want to find? | what do we have in the hall
+
+# --- finding --------------------------------------------------------------------
+find | What did you put away, use up, or want to find? | where is the drill
+find | What did you put away, use up, or want to find? | where did I keep my passport
+find | Anything else? | do we have any atta left
+find | What did you put away, use up, or want to find? | do we have milk
+find | What did you put away, use up, or want to find? | how much rice is left
+find | Anything else? | is there any dahi
+find | What did you put away, use up, or want to find? | any idea where the screwdriver went
+
+# --- answers to each kind of question ------------------------------------------------
+answer | Where are you keeping the butter? | in the fridge I think
+answer | Where are you keeping the butter? | same place
+answer | Where are you keeping the milk and eggs? | milk in the fridge, eggs in the pantry
+answer | The bedroom almirah or the guest room almirah? | the guest room one
+answer | I don't have a place called the loft. Should I add it? | yes please add it
+answer | I don't have a place called the loft. Should I add it? | no, don't add it
+answer | You have milk in packets. How many packets is a litre? | two
+answer | The milk in the refrigerator or the pantry? | the one in the pantry
+answer | How much rice did you use? | about two hundred grams
+answer | How much rice did you use? | all of it
+
+# --- an answer and something more ------------------------------------------------------
+answer,find | Where are you keeping the butter? | the fridge, and where's my drill
+answer,add | Where are you keeping the butter? | in the fridge, and I also got bread for the rack
+
+# --- several requests in one sentence ---------------------------------------------------
+use,add | Anything else? | I finished the milk and bought two new packets
+add,find | What did you put away, use up, or want to find? | I kept the jam in the pantry, and where are the eggs
+use,use | What did you put away, use up, or want to find? | used two eggs and finished the bread
+add,list | What did you put away, use up, or want to find? | put the curd in the fridge and tell me what else is in there
+
+# --- undo, done, help -------------------------------------------------------------------
+undo | What else did you buy? | forget that
+undo | Anything else? | that was wrong, take it back
+done | What else did you buy? | I'm good, that's it for now
+done | Anything else? | nothing more
+help | What did you put away, use up, or want to find? | what can I say to you
+
+# --- not the inventory's business ----------------------------------------------------------
+other | What did you put away, use up, or want to find? | I need milk
+other | What did you put away, use up, or want to find? | what's the weather today
+other | Anything else? | remind me to buy eggs tomorrow
+other | What did you put away, use up, or want to find? | play some music
+
+# --- places, nested and shared ------------------------------------------------------------
+# These need these places in Homebox, named in any case or spacing
+# ("StoreRoom" or "Store Room"): Store Room > Almirah, Bedroom > Almirah,
+# Kitchen > Open Almirah, an Attic in each of Store Room and Kitchen, and a
+# Refrigerator. "which" means the skill asks which one, as it should when only
+# the shared name is said.
+add@store room almirah | What did you put away, use up, or want to find? | I kept my saree in the storeroom almirah
+add@store room almirah | What else did you buy? | put the new shawl in the almirah in the store room
+add@which | What did you put away, use up, or want to find? | I kept the blanket in the almirah
+add@open almirah | What did you put away, use up, or want to find? | kept the steel plates in the open almirah
+add@kitchen attic | What else did you buy? | stored the old mixer in the kitchen attic
+add@which | What did you put away, use up, or want to find? | I put the empty suitcase in the attic
+add@store room | What did you put away, use up, or want to find? | kept two sacks of rice in the storeroom
+add@refrigerator | What else did you buy? | kept curd in the fridge
+answer@store room almirah | Where are you keeping the saree? | in the storeroom almirah
+answer@which | Where are you keeping the blanket? | the almirah
+list@store room almirah | What did you put away, use up, or want to find? | what's in the storeroom almirah
+list@store room | Anything else? | what all is there in the store room
