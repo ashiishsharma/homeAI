@@ -189,7 +189,7 @@ docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
 # MISMATCH expected=add@which got=add@bedroom almirah : I kept the blanket in the almirah
 #   read: {…}
 # …
-# 60/66 as expected
+# 58/66 as expected
 ```
 
 How it scores:
@@ -206,9 +206,9 @@ How it scores:
 - Under each mismatch, `read:` is the whole reading, which is what a miss needs to be understood.
 - It exits non-zero if any case was read differently.
 
-**The baseline.** On `custom:qwen2.5:7b`, the check scores **60/66** (2026-12-19). All twelve place cases pass, and the six misses are the ones below.
+**The baseline.** On `custom:qwen2.5:7b`, the check scores **58/66** (2026-12-19). All twelve place cases pass, and the eight misses are the ones below.
 
-How it got there: the 54 intent cases scored 48/54. With the place cases added, runs scored 54, 58 and 59 out of 66. One miss in the 59/66 run was *"what do we have in the pantry"*, read as a find in a household with no Pantry; that line now says "the hall". The last three scoring rules above came with the skill changes made for the 54/66 run's five place misses. These are the six known misses:
+How it got there: the 54 intent cases scored 48/54. With the place cases added, runs scored 54, 58 and 59 out of 66. One miss in the 59/66 run was *"what do we have in the pantry"*, read as a find in a household with no Pantry; that line now says "the hall", which made it 60/66. Then, with no change to the code or the prompt, the household's own items and places changed, and with them what the model is told: two more lines missed, the last two below. So runs compare only on the same household. The last three scoring rules above came with the skill changes made for the 54/66 run's five place misses. These are the eight known misses:
 
 | Sentence | Asked | Read as | On the Echo |
 |---|---|---|---|
@@ -218,8 +218,10 @@ How it got there: the 54 intent cases scored 48/54. With the place cases added, 
 | two | How many packets is a litre? | other | Handled: the number is read from the words. |
 | about two hundred grams | How much rice did you use? | a use of 200 g of rice | Handled: an amount that restates the item answers the question. |
 | all of it | How much rice did you use? | a use of all the rice | Handled, the same way. |
+| the one in the pantry | The milk in the refrigerator or the pantry? | the answer "Pantry", and a find for milk | **Heard, mildly.** The pantry's milk is the one used, and then the skill also says where the milk is. |
+| I kept the jam in the pantry, and where are the eggs | What did you put away…? | a place for the jam, and the eggs with no place; no find | **Heard.** The jam is put away (a pantry you don't have gets *"Should I add it?"* first), but "where are the eggs" gets no answer: ask it again. |
 
-Five of the six never reach your ears, because when the model reads no answer (or only restates the question's item), the skill tries the words themselves with the same rules stage 1 used. Among the intent cases, exactly these six missing is the expected result. **Any other mismatch is new**: read its `read:` line.
+Five of the eight never reach your ears, because when the model reads no answer (or only restates the question's item), the skill tries the words themselves with the same rules stage 1 used. The other three cost an extra sentence or a question asked again; none saves anything wrong. Among the intent cases, exactly these eight missing is the expected result. **Any other mismatch is new**: read its `read:` line.
 
 **Run it again after any change of `LLM_MODEL` or of the prompt**, and add a line for any real sentence that was misread (see "When a Turn Goes Wrong" below). Another engine will miss different lines. A few mismatches are worth reading, not necessarily fixing: the inventory rules still check every place and item, everything saved is read back, and "undo that" takes back the whole sentence.
 
