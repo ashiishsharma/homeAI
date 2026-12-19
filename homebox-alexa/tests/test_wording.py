@@ -10,7 +10,7 @@ import respx
 
 from homebox_alexa.config import get_settings
 from homebox_alexa.records import Place
-from homebox_alexa.wording import Case, _agrees, intents_of, load_cases, main, place_of, places_of
+from homebox_alexa.wording import Case, intents_of, load_cases, main, place_of, places_of
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -94,10 +94,6 @@ def test_the_shipped_cases_cover_the_spec():
     assert any(c.expected == ["other"] for c in cases)
     intents = {intent for c in cases for intent in c.expected}
     assert {"add", "use", "list", "find", "undo", "done", "help", "other", "answer"} <= intents
-    assert "rename" in {intent.split("@")[0] for intent in intents}
-    # Scored on what is renamed to what, so swapped names can't pass.
-    renames = [c for c in cases if len(c.expected) == 1 and c.expected[0].startswith("rename@")]
-    assert len(renames) >= 4
     # An answer to each kind of question the engine asks.
     asked = " ".join(c.asked for c in cases if c.expected[0] == "answer")
     for question in ("Where", " or the ", "Should I add it?", "How many", "How much"):
@@ -369,41 +365,3 @@ def test_main_passes_when_every_case_matches(token, monkeypatch, capsys):
         "sys.stdin", io.StringIO("use,add | | I finished the milk and bought more\n")
     )
     assert main([]) == 0
-
-
-def test_a_rename_is_scored_on_what_is_renamed_to_what():
-    reading = {
-        "answer": "",
-        "places": [],
-        "requests": [
-            {
-                "intent": "rename",
-                "items": [{"name": "Chilli", "place": "Refrigerator"}],
-                "target": "the Green Chilli",
-            }
-        ],
-    }
-    said = "change the chilli in the fridge to green chilli"
-    assert places_of(reading, "What did you put away, use up, or want to find?", [], said) == [
-        "chilli>green chilli"
-    ]
-
-
-@pytest.mark.parametrize(
-    ("said", "expected"),
-    [("I bought green chilli", []), ("rename chilli to green chilli", ["rename"])],
-)
-def test_a_rename_counts_only_when_the_sentence_asks_for_one(said, expected):
-    reading = {
-        "answer": "",
-        "places": [],
-        "requests": [{"intent": "rename", "items": [{"name": "chilli"}], "target": "green chilli"}],
-    }
-    assert intents_of(reading, "Anything else?", said) == expected
-
-
-def test_a_rename_token_matches_names_as_the_skill_does():
-    # The model is told the household's names: a stored "Chillis" is the chilli.
-    assert _agrees(["rename@chilli>green chilli"], ["rename@chillis>green chilli"])
-    assert not _agrees(["rename@chilli>green chilli"], ["rename@green chilli>chilli"])
-    assert not _agrees(["rename@chilli>green chilli"], ["rename@chilli>red chilli"])

@@ -3,8 +3,8 @@
 #   docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
 #
 # One case per line: expected | asked | sentence
-#   expected  comma-separated intents in order: add, use, list, find, rename,
-#             undo, done, help, other; "answer" first when the sentence answers a
+#   expected  comma-separated intents in order: add, use, list, find, undo,
+#             done, help, other; "answer" first when the sentence answers a
 #             follow-up question (an answer, or a place per item). After an
 #             open question ("Anything else?") an answer is ignored, as the
 #             skill ignores it.
@@ -12,8 +12,7 @@
 #             skill sends it); empty means nothing.
 #             An intent may add "@" and where the skill should end up:
 #             "add@store room almirah", or "which" (it asks which one), "new"
-#             (no such place) or "none" (no place said). A rename's "@" is
-#             what it renames to what instead: "rename@chilli>green chilli".
+#             (no such place) or "none" (no place said).
 # Without "@" the check compares intents only, never items or places. But the
 # model is told the household's place names, so a listing of a place the
 # household doesn't have may be read as a find: name places you have. The "@"
@@ -91,13 +90,6 @@ other | What did you put away, use up, or want to find? | I need milk
 other | What did you put away, use up, or want to find? | what's the weather today
 other | Anything else? | remind me to buy eggs tomorrow
 other | What did you put away, use up, or want to find? | play some music
-
-# --- renaming -------------------------------------------------------------------
-rename@chilli>green chilli | What did you put away, use up, or want to find? | rename the chilli to green chilli
-rename@chilli>green chilli | Anything else? | change the chilli in the fridge to green chilli
-rename@chilli>green chilli | What did you put away, use up, or want to find? | the chilli is actually green chilli
-rename@drill>bosch drill | Anything else? | call the drill the bosch drill
-rename@chilli>green chilli | What did you put away, use up, or want to find? | chilli ka naam green chilli kar do
 
 # --- places, nested and shared ------------------------------------------------------------
 # These need these places in Homebox, named in any case or spacing

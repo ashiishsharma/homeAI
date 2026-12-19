@@ -177,7 +177,7 @@ curl -s http://<gl752vw-lan-address>:8082/parse/<ENDPOINT_TOKEN> \
 
 ### Check the Wording
 
-`deploy/wording.txt` holds 71 sample sentences, each with what Alexa had just asked and what the sentence should be read as. They cover Indian and American wording for every story, synonyms ("dahi"), an answer to each kind of question, an answer with something more, two requests in one sentence, renames, and things Home Box doesn't do. The last twelve also say where the skill should end up, on nested and shared places. Run them all through the model:
+`deploy/wording.txt` holds 66 sample sentences, each with what Alexa had just asked and what the sentence should be read as. They cover Indian and American wording for every story, synonyms ("dahi"), an answer to each kind of question, an answer with something more, two requests in one sentence, and things Home Box doesn't do. The last twelve also say where the skill should end up, on nested and shared places. Run them all through the model:
 
 ```bash
 docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
@@ -202,14 +202,11 @@ How it scores:
   - after one of the four open questions (*"What did you put away, use up, or want to find?"*, *"What else did you buy?"*, *"What else did you use up?"*, *"Anything else?"*), an answer is ignored, as the skill ignores it;
   - a place given for an item no request names counts as an add, or as a use after *"What else did you use up?"*, because that is what the skill does with it, but only for an item actually said. A reading of nothing but places for items never said, all one place, counts as a listing of that place;
   - an undo counts only if the sentence has a word for one ("undo", "forget", "wrong", "scratch that", "take it back", "galat", …);
-  - a rename counts only if the sentence has a word for one ("rename", "change", "call", "actually", "naam", …), and a rename case is scored on what it renames to what: `rename@chilli>green chilli` fails a reading that swaps the two names;
   - an add the model left without a place, in a sentence where nothing else got one, is placed where the sentence says, if it names one place apart from its items and what it finds or lists. A name several places share ("the attic") scores `which`.
 - Under each mismatch, `read:` is the whole reading, which is what a miss needs to be understood.
 - It exits non-zero if any case was read differently.
 
 **The baseline.** On `custom:qwen2.5:7b`, the check scores **60/66** (2026-12-19). All twelve place cases pass, and the six misses are the ones below.
-
-The five rename lines came after that run, with a prompt line for renaming, so the check has 71 lines and the renames have no baseline yet. The rename stays only if the 60 lines that passed still pass. If any of them fails, revert the commit that added the prompt line ("Let the model read a rename…") and redeploy.
 
 How it got there: the 54 intent cases scored 48/54. With the place cases added, runs scored 54, 58 and 59 out of 66. One miss in the 59/66 run was *"what do we have in the pantry"*, read as a find in a household with no Pantry; that line now says "the hall". The last three scoring rules above came with the skill changes made for the 54/66 run's five place misses. These are the six known misses:
 
@@ -736,37 +733,13 @@ Then `docker compose start worker`. A queued sentence never expires, so the work
 - [ ] From the Mac, step 8's `curl /parse/<token>` with the same sentence, against the local model and against a cloud engine. Compare `routed_via` and `seconds`.
 - [ ] The invocation names don't collide. Say *"Alexa, open home ai"*, *"Alexa, open advanced home ai"* and *"Alexa, open home box"* a few times each, and check that each greeting comes from its own skill.
 
-### 11.16 Renaming
-
-```text
-You:   I put the chilli in the fridge
-Alexa: Saved 1 chilli, in the refrigerator. What else did you buy?
-You:   change the chilli in the fridge to green chilli
-Alexa: Renamed the chilli in the refrigerator to green chilli. Anything else?
-You:   undo that
-Alexa: Undone. The green chilli is called chilli again. Anything else?
-```
-
-A name already used in that place changes nothing:
-
-```text
-You:   change the milk to eggs
-Alexa: You already have eggs in the refrigerator, so I've left the milk as it is. Anything else?
-```
-
-- [ ] Before renaming, add a note to the chilli in the web UI. After the rename, the note, the quantity and the unit are all still there.
-- [ ] *"the chilli is actually green chilli"* and *"chilli ka naam green chilli kar do"* rename it too.
-- [ ] *"I bought green chilli"* is an add, never a rename.
-- [ ] With chilli in two places, a rename asks *"The chilli in the refrigerator or the kitchen rack?"*, and the answer renames only that one.
-
 ### Clean Up After the Walkthrough
 
 In Homebox's web UI:
 
 - delete the test items: the suitcase, old fan, saree, jackets, screwdriver, butter, jam, ghee, bread and bananas, or whatever you said instead;
 - set milk, eggs, rice and the drill back to their real quantities;
-- delete any place a "yes" created that you don't want, such as the loft;
-- rename back anything 11.16 renamed and didn't undo, and delete the chilli.
+- delete any place a "yes" created that you don't want, such as the loft.
 
 On the GL752VW, check that `.env` has `FIRST_WAIT_S=5.5` and your real `LLM_MODEL`, and run `docker compose up -d` if either changed.
 

@@ -111,11 +111,6 @@ class FakeHomebox:
         self.item_map[item_id].quantity = float(quantity)
         self.writes.append(("set_quantity", item_id, quantity))
 
-    def rename_item(self, item_id: str, name: str) -> None:
-        self._check_write()
-        self.item_map[item_id].name = name
-        self.writes.append(("rename_item", item_id, name))
-
     def delete(self, entity_id: str) -> None:
         self._check_write()
         self.item_map.pop(entity_id, None)

@@ -40,7 +40,7 @@ _ITEM_SCHEMA = {
     },
 }
 
-INTENTS = ("add", "use", "list", "find", "rename", "undo", "done", "help", "other")
+INTENTS = ("add", "use", "list", "find", "undo", "done", "help", "other")
 
 _REQUEST_SCHEMA = {
     "type": "object",
@@ -102,8 +102,6 @@ away, threw away, removed, ran out of. Set "all" true when all of it is gone.
 - list: they ask what is in a place. target: the place.
 - find: they ask where something is, whether there is any, or how much is \
 left. target: the item.
-- rename: they correct or change the name of something already stored. \
-items: the item as stored now, with its place if said. target: the new name.
 - undo: take back the last thing saved ("forget that", "that was wrong").
 - done: they have finished talking ("I'm good", "that's it for now").
 - help: they ask what they can say.

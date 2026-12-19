@@ -80,8 +80,6 @@ class Pending:
     factor: float | None = None
     # For removals: how much was used, already in the stored unit.
     amount: float | None = None
-    # For a rename: the name it is to have.
-    new_name: str = ""
 
     @classmethod
     def from_parsed(cls, data: dict) -> "Pending":
@@ -450,8 +448,6 @@ class Engine:
     def _reverse(self, op: dict) -> None:
         if op["op"] == "qty":
             self.hb.set_quantity(op["id"], op["before"])
-        elif op["op"] == "rename":
-            self.hb.rename_item(op["id"], op["before"])
         else:
             self.hb.delete(op["id"])
 
@@ -626,8 +622,6 @@ class Engine:
         """Pick up resolution where the question left it."""
         if q.kind == "remove":
             return self.remove(q.items)
-        if q.kind == "rename":
-            return self.rename(q.items[0])
         return self.add(q.items, last_place_id)
 
     # --- using up ------------------------------------------------------------
@@ -640,7 +634,13 @@ class Engine:
         for index, p in enumerate(items):
             # target_id "" means "looked for and not found".
             if p.target_id is None:
-                matches = self._matching(p, list(stock.values()), places)
+                matches = find_items(p.name, list(stock.values()))
+                if p.place.strip() and matches:
+                    within = set()
+                    for place in match_places(p.place, places):
+                        within |= descendants(place.id, places)
+                    narrowed = [m for m in matches if m.parent_id in within]
+                    matches = narrowed or matches
                 if not matches:
                     p.target_id = ""
                     continue
@@ -736,73 +736,6 @@ class Engine:
             else:
                 lines.append(f"There's no {name} left. It was in {where}.")
         return saved
-
-    @staticmethod
-    def _matching(p: Pending, stock: list[Item], places: list[Place]) -> list[Item]:
-        """The stored items a spoken name could be, narrowed to the place said
-        with it when that leaves any."""
-        matches = find_items(p.name, stock)
-        if p.place.strip() and matches:
-            within = set()
-            for place in match_places(p.place, places):
-                within |= descendants(place.id, places)
-            narrowed = [m for m in matches if m.parent_id in within]
-            matches = narrowed or matches
-        return matches
-
-    # --- renaming ------------------------------------------------------------
-
-    def rename(self, p: Pending) -> Outcome:
-        """Give the stored item ``p`` names the name ``p.new_name``.
-
-        Only the name changes. Several items by that name get the which-one
-        question, as using up does. A name another item in the same place
-        already has changes nothing: two items of one name in one place
-        would break the no-duplicates rule.
-        """
-        places = self.hb.places()
-        stock = self.hb.items()
-        unknown = clean(f"I don't have any {display(p.name).lower()} recorded.")
-        if p.target_id is None:
-            matches = self._matching(p, stock, places)
-            if not matches:
-                return Outcome(speech=unknown)
-            if len(matches) > 1:
-                return _ask(
-                    Question(
-                        WHICH_ITEM,
-                        "rename",
-                        [p],
-                        self._which_item_prompt(p.name, matches, places),
-                        options=[m.id for m in matches],
-                        subject="0",
-                    )
-                )
-            p.target_id = matches[0].id
-        item = next((i for i in stock if i.id == p.target_id), None)
-        if item is None:
-            return Outcome(speech=unknown)
-
-        new = display(p.new_name)
-        old = item.name.lower()
-        said = new.lower()
-        if same_name(item.name, new):
-            return Outcome(speech=clean(f"It's already called {said}."))
-        where = self._where(item, places)
-        if any(
-            other.id != item.id and other.parent_id == item.parent_id and same_name(other.name, new)
-            for other in stock
-        ):
-            return Outcome(
-                speech=clean(
-                    f"You already have {said} in {where}, so I've left the {old} as it is."
-                )
-            )
-        # Stored like a new item, capitalised; undo writes the old name back
-        # exactly as it was ("iPad charger").
-        self.hb.rename_item(item.id, new[:1].upper() + new[1:])
-        undo = [{"op": "rename", "id": item.id, "name": said, "before": item.name}]
-        return Outcome(speech=clean(f"Renamed the {old} in {where} to {said}."), undo=undo)
 
     @staticmethod
     def _where(item: Item, places: list[Place]) -> str:
@@ -907,7 +840,6 @@ class Engine:
         # and bought two new packets"), and only where it ends is said.
         restored: dict[str, str] = {}
         removed_places: list[str] = []
-        renamed: list[str] = []
         for op in reversed(record):
             if op["op"] == "qty":
                 self.hb.set_quantity(op["id"], op["before"])
@@ -920,15 +852,11 @@ class Engine:
             elif op["op"] == "place":
                 self.hb.delete(op["id"])
                 removed_places.append(op["name"])
-            elif op["op"] == "rename":
-                self.hb.rename_item(op["id"], op["before"])
-                renamed.append(f"The {op['name']} is called {op['before'].lower()} again.")
 
         lines = ["Undone."]
         if taken_out:
             lines.append(f"I've taken out the {join(list(reversed(taken_out)))}.")
         lines.extend(reversed(list(restored.values())))
-        lines.extend(reversed(renamed))
         if removed_places:
             lines.append(f"I've removed the place called the {join(removed_places)}.")
         return clean(" ".join(lines))
