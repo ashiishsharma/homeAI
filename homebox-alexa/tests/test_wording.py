@@ -387,3 +387,16 @@ def test_a_rename_is_scored_on_what_is_renamed_to_what():
     assert places_of(reading, "What did you put away, use up, or want to find?", [], said) == [
         "chilli>green chilli"
     ]
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [("I bought green chilli", []), ("rename chilli to green chilli", ["rename"])],
+)
+def test_a_rename_counts_only_when_the_sentence_asks_for_one(said, expected):
+    reading = {
+        "answer": "",
+        "places": [],
+        "requests": [{"intent": "rename", "items": [{"name": "chilli"}], "target": "green chilli"}],
+    }
+    assert intents_of(reading, "Anything else?", said) == expected
