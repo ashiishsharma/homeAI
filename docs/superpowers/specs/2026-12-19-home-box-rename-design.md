@@ -1,6 +1,6 @@
 # Home Box AI integration: renaming a stored item by voice
 
-Status: draft (2026-12-19). This amends `2026-12-12-home-box-design.md` and `2026-12-18-home-box-free-wording-design.md`. It is a small change: one new kind of request.
+Status: approved (2026-12-19). This amends `2026-12-12-home-box-design.md` and `2026-12-18-home-box-free-wording-design.md`. It is a small change: one new kind of request.
 
 ## Why
 
