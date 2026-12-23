@@ -1,0 +1,13 @@
+// Water tanks: paste these into sitemaps/default.sitemap (in openHAB's conf folder on the GL752VW).
+// Each block goes inside its tank's existing frame, right after the `Text item=...Distance` line,
+// so the raw reading stays visible. openHAB reloads the file when it's saved.
+
+// In: Frame label="ESP32Laser Sensor And Antenna - VL53L1X Laser Distance Sensor" { ... }
+        Image item=UndergroundTankPicture label="Underground tank"
+        Text item=UndergroundTankLevel label="Water filled [%.2f %%]"
+        Text item=UndergroundTankWater label="Water available [%,.0f %unit%]"
+
+// In: Frame label="ESP32Laser Sensor And Extended Antenna - VL53L1X Laser Distance Sensor" { ... }
+        Image item=OverheadTankPicture label="Overhead tank"
+        Text item=OverheadTankLevel label="Water filled [%.2f %%]"
+        Text item=OverheadTankWater label="Water available [%,.0f %unit%]"

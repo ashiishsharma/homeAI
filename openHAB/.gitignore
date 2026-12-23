@@ -1,0 +1,5 @@
+# Never commit secrets or LAN details: OPENHAB_URL and OPENHAB_TOKEN live in ~/.zshrc.
+.env
+__pycache__/
+# Picture previews, test pictures and page backups.
+out/
