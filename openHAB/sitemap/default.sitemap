@@ -1,0 +1,51 @@
+sitemap default label="Control Panel" {
+    Frame label="Drive Way Light" {
+        Switch item=ESP32ACRelayX1LightSwitch label="Light Switch"
+        Text item=ESP32ACRelayX1LightSwitchStatus label="Status" valuecolor=[ESP32ACRelayX1LightSwitchStatus=="Online"="green", ESP32ACRelayX1LightSwitchStatus=="Offline"="red"]
+        Text item=ESP32ACRelayX1LightSwitchWifiName label="WiFi Name"
+        Text item=ESP32ACRelayX1LightSwitchWifiSignalStrength label="WiFi Signal Strength (dBm)"
+        Text item=ESP32ACRelayX1LightSwitchIPAddress label="IP Address"
+    }
+    Frame label="Home Geyser" {
+        Switch item=ESP32HomeGeyserSwitch label="Geyser Switch"
+        Text item=ESP32HomeGeyserStatus label="Status" valuecolor=[ESP32HomeGeyserStatus=="Online"="green", ESP32HomeGeyserStatus=="Offline"="red"]
+        Text item=ESP32HomeGeyserWifiName label="WiFi Name"
+        Text item=ESP32HomeGeyserWifiSignalStrength label="WiFi Signal Strength (dBm)"
+        Text item=ESP32HomeGeyserIPAddress label="IP Address"
+    }
+    Frame label="ESP32LaserSensorAndAntenna" {
+        Switch item=ESP32LaserSensorAndAntennaSwitch label="Relay Switch"
+        Text item=ESP32LaserSensorAndAntennaStatus label="Status" valuecolor=[ESP32LaserSensorAndAntennaStatus=="Online"="green", ESP32LaserSensorAndAntennaStatus=="Offline"="red"]
+        Text item=ESP32LaserSensorAndAntennaWiFiName label="WiFi Name"
+        Text item=ESP32LaserSensorAndAntennaWiFiSignalStrength label="WiFi Signal Strength (dBm)"
+        Text item=ESP32LaserSensorAndAntennaIPAddress label="IP Address"
+    }
+    Frame label="ESP32Laser Sensor And Antenna - VL53L1X Laser Distance Sensor" {
+        Text item=ESP32LaserSensorAndAntennaDistance label="Distance [%.1f cm]"
+        Image item=UndergroundTankPicture label="Underground tank"
+        Text item=UndergroundTankLevel label="Water filled [%.2f %%]"
+        Text item=UndergroundTankWater label="Water available [%,.0f %unit%]"
+    }
+    Frame label="ESP32LaserSensorAndExtendedAntenna" {
+        Switch item=ESP32LaserSensorAndExtendedAntennaSwitch label="Relay Switch"
+        Text item=ESP32LaserSensorAndExtendedAntennaStatus label="Status" valuecolor=[ESP32LaserSensorAndExtendedAntennaStatus=="Online"="green", ESP32LaserSensorAndExtendedAntennaStatus=="Offline"="red"]
+        Text item=ESP32LaserSensorAndExtendedAntennaWiFiName label="WiFi Name"
+        Text item=ESP32LaserSensorAndExtendedAntennaWiFiSignalStrength label="WiFi Signal Strength (dBm)"
+        Text item=ESP32LaserSensorAndExtendedAntennaIPAddress label="IP Address"
+    }
+    Frame label="ESP32Laser Sensor And Extended Antenna - VL53L1X Laser Distance Sensor" {
+        Text item=ESP32LaserSensorAndExtendedAntennaDistance label="Distance [%.1f cm]"
+        Image item=OverheadTankPicture label="Overhead tank"
+        Text item=OverheadTankLevel label="Water filled [%.2f %%]"
+        Text item=OverheadTankWater label="Water available [%,.0f %unit%]"
+    }
+    Frame label="ESP32WithMQ6GasSensor" {
+        Text item=ESP32WithMQ6GasSensorStatus label="Status" valuecolor=[ESP32WithMQ6GasSensorStatus=="Online"="green", ESP32WithMQ6GasSensorStatus=="Offline"="red"]
+        Text item=ESP32WithMQ6GasSensorWiFiName label="WiFi Name"
+        Text item=ESP32WithMQ6GasSensorWiFiSignalStrength label="WiFi Signal Strength (dBm)"
+        Text item=ESP32WithMQ6GasSensorIPAddress label="IP Address"
+        Text item=ESP32WithMQ6GasSensorGasLevel label="Gas Level [%d]" icon="shield"
+        Text item=ESP32WithMQ6GasSensorGasDetected label="Gas Alert Active" icon="alarm" valuecolor=[ON="red", OFF="green"]
+        Text item=ESP32WithMQ6GasSensorGasLevel label="Gas Status" valuecolor=[>=3500="green", >=2500="orange", >=0="red"]
+    }
+}

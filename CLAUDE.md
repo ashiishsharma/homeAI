@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Layout
 
-`homeAI` is a multi-project repository for AI services run on the home network. Each subdirectory is an independent project with its own toolchain; there is no shared build at this level, nothing at the root is meant to be imported by a subproject, and **no subproject imports, links to or shares runtime resources with another**.
+`homeAI` is a multi-project repository for AI services and home automation run on the home network. Each subdirectory is an independent project with its own toolchain; there is no shared build at this level, nothing at the root is meant to be imported by a subproject, and **no subproject imports, links to or shares runtime resources with another**.
 
 | Path | What it is |
 |---|---|
@@ -14,6 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `homebox-alexa/` | A third, separate Alexa skill ("home box"): a voice-run household inventory stored in Homebox. Everything said to it, except a few control words, is read by a model reached through the M1 Pro's FreeLLMAPI; the inventory rules themselves are code. **Read `homebox-alexa/CLAUDE.md` before touching it.** |
 | `homebox/` | A standalone [Homebox](https://github.com/sysadminsmedia/homebox) stack, the inventory `homebox-alexa/` reads and writes. It holds the only data here that can't be rebuilt, so its README covers nightly backups and a tested restore. |
 | `mac-llm/` | A runbook with no code: the M1 Pro as a model server, with native Ollama and its own FreeLLMAPI. Tied to no consumer; `homebox-alexa/` is one. |
+| `openHAB/` | Setup notes and REST scripts for the GL752VW's openHAB (sitemap, Main UI pages, rules), such as the water-tank levels. Not an AI service; shares nothing with the other subprojects. Its scripts read `OPENHAB_URL` and `OPENHAB_TOKEN` from the environment or `~/.zshrc`; **read `openHAB/README.md` first**. |
 
 `llm/`, `advanced-home-ai/` and `homebox-alexa/` run **side by side, permanently**, as three skills on the same Echo Dot. None replaces another; don't remove or rewire one while working on another.
 
