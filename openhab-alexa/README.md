@@ -31,7 +31,7 @@ docker compose up -d --build
 curl -s localhost:8083/health            # {"status":"ok","openhab":true,"devices":2}
 ```
 
-Then paste `alexa/interaction-model.json` into the Alexa console and **Build Model**, for each locale, and point the endpoint at `https://homeswitch.example.com/alexa/<ENDPOINT_TOKEN>`.
+Then paste `alexa/interaction-model.json` into the Alexa console's English (IN) locale and **Build Model** (with *Sync locales* on, it's copied to English (US); see `deploy/DEPLOY.md` step 6), and point the endpoint at `https://homeswitch.example.com/alexa/<ENDPOINT_TOKEN>`.
 
 ## Development
 
