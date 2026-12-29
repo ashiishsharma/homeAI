@@ -1,0 +1,158 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "home switch",
+      "intents": [
+        {
+          "name": "TurnOnIntent",
+          "slots": [
+            {
+              "name": "device",
+              "type": "DEVICE"
+            }
+          ],
+          "samples": [
+            "turn on {device}",
+            "turn on the {device}",
+            "switch on {device}",
+            "switch on the {device}",
+            "turn {device} on",
+            "turn the {device} on",
+            "switch {device} on",
+            "switch the {device} on",
+            "put on {device}",
+            "put on the {device}",
+            "put {device} on",
+            "put the {device} on",
+            "power on {device}",
+            "power on the {device}",
+            "start {device}",
+            "start the {device}"
+          ]
+        },
+        {
+          "name": "TurnOffIntent",
+          "slots": [
+            {
+              "name": "device",
+              "type": "DEVICE"
+            }
+          ],
+          "samples": [
+            "turn off {device}",
+            "turn off the {device}",
+            "switch off {device}",
+            "switch off the {device}",
+            "turn {device} off",
+            "turn the {device} off",
+            "switch {device} off",
+            "switch the {device} off",
+            "shut off {device}",
+            "shut off the {device}",
+            "shut {device} off",
+            "shut the {device} off",
+            "power off {device}",
+            "power off the {device}",
+            "stop the {device}"
+          ]
+        },
+        {
+          "name": "StatusIntent",
+          "slots": [
+            {
+              "name": "device",
+              "type": "DEVICE"
+            }
+          ],
+          "samples": [
+            "{device} is on",
+            "the {device} is on",
+            "{device} is off",
+            "the {device} is off",
+            "is {device} on",
+            "is the {device} on",
+            "is {device} off",
+            "is the {device} off",
+            "is {device} running",
+            "is the {device} running",
+            "is {device} switched on",
+            "is the {device} switched on",
+            "is {device} turned on",
+            "is the {device} turned on",
+            "if {device} is on",
+            "if the {device} is on",
+            "if {device} is off",
+            "if the {device} is off",
+            "whether {device} is on",
+            "whether the {device} is on",
+            "whether {device} is off",
+            "whether the {device} is off",
+            "status of {device}",
+            "status of the {device}",
+            "the status of {device}",
+            "the status of the {device}",
+            "what's the status of {device}",
+            "what's the status of the {device}",
+            "what is the status of {device}",
+            "what is the status of the {device}",
+            "check {device}",
+            "check the {device}",
+            "{device} status",
+            "the {device} status"
+          ]
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        }
+      ],
+      "types": [
+        {
+          "name": "DEVICE",
+          "values": [
+            {
+              "name": {
+                "value": "home geyser",
+                "synonyms": [
+                  "geyser",
+                  "geezer",
+                  "home geezer",
+                  "water heater",
+                  "heater"
+                ]
+              }
+            },
+            {
+              "name": {
+                "value": "drive way light",
+                "synonyms": [
+                  "driveway light",
+                  "driveway lights",
+                  "drive way lights",
+                  "driveway",
+                  "drive way"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

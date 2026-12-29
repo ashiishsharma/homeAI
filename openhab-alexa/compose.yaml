@@ -1,0 +1,41 @@
+# Home Switch: one service, sharing nothing with any other compose project on
+# the GL752VW. The project name alone keeps its container, image and network
+# separate, so there is deliberately no `container_name:` and no named network.
+#
+# Two things are deliberately NOT here:
+#   - openHAB, its own compose project on this host. The api reaches it
+#     through the host, at OPENHAB_URL (http://host.docker.internal:8080).
+#   - the host's existing cloudflared tunnel, which reaches the api through
+#     its published port. See deploy/cloudflared-ingress.yml.
+
+services:
+  api:
+    build: .
+    # Repeated from the Dockerfile so it can't drift: --no-access-log keeps
+    # the endpoint token, which rides in the URL path, out of the logs.
+    command:
+      - uvicorn
+      - openhab_alexa.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --workers
+      - "1"
+      - --no-access-log
+    # Required: starting without SKILL_ID and ENDPOINT_TOKEN would leave the
+    # geyser switchable by anyone who finds the tunnel, so `docker compose`
+    # refuses to run without a .env.
+    env_file: .env
+    ports:
+      # Host port 8083: openHAB holds 8080 and Home Box 8082 on this host.
+      # It's 8080 inside the container. Published on all interfaces because
+      # cloudflared reaches it through the host; the security boundary is the
+      # two request gates, not the bind address.
+      - "8083:8080"
+    extra_hosts:
+      # Plain Docker on Linux doesn't define host.docker.internal; this maps
+      # it to the host's address on the docker bridge. With ufw active, this
+      # project's subnet may need a rule to reach port 8080 (deploy/DEPLOY.md).
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
