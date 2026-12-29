@@ -1,0 +1,49 @@
+# Ingress rule for the cloudflared container already running on the GL752VW.
+#
+# This is NOT a complete config. That tunnel is the GL752VW's own (it already
+# serves other services there, Home Box included), and cloudflared is not part
+# of this compose project. The rule below goes ALONGSIDE the rules already
+# there. Never edit or replace another service's rule to make room.
+#
+# If the tunnel runs from a token (`--token`, or a TUNNEL_TOKEN variable), it
+# is managed from the Cloudflare dashboard and ignores config.yml entirely:
+# add the same hostname, path and service as a Public Hostname there instead.
+# See deploy/DEPLOY.md step 7.
+#
+# ---------------------------------------------------------------------------
+# Connectivity
+# ---------------------------------------------------------------------------
+# The api publishes host port 8083. cloudflared reaches it through the host:
+#
+#     docker inspect <cloudflared-container> --format '{{.HostConfig.NetworkMode}}'
+#
+#   - "host": http://localhost:8083 works.
+#   - anything else: use the docker bridge gateway, normally 172.17.0.1.
+#     localhost does NOT work there -- it is the container itself.
+#
+# ---------------------------------------------------------------------------
+# Hostname
+# ---------------------------------------------------------------------------
+# A NEW hostname of its own, one label under the zone (Cloudflare's free
+# certificate covers only *.<zone>, so a.b.<zone> fails TLS). It never shares
+# a rule with any other service on the tunnel.
+#
+# ---------------------------------------------------------------------------
+# Merge order
+# ---------------------------------------------------------------------------
+# Rules are matched top-down and the first match wins, so this rule goes
+# ABOVE the config's final catch-all.
+
+ingress:
+  - hostname: homeswitch.example.com
+    # Only the skill endpoint is exposed. /health is for the LAN: through the
+    # tunnel it would tell anyone whether openHAB is up and how many devices
+    # it switches.
+    #
+    # openHAB itself (8080) is never routed here: this skill is the only way
+    # in, behind its two gates.
+    path: ^/alexa/[A-Za-z0-9_-]+$
+    service: http://localhost:8083
+
+  # ...the existing rules stay here, untouched, and the catch-all stays last:
+  # - service: http_status:404
