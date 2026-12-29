@@ -93,14 +93,15 @@ curl -s localhost:8083/health
 ## 6. The Skill in the Alexa Console
 
 - *Languages*: the skill needs the Echo Dot's language. Use the language drop-down at the top left → **Language settings** → add **English (IN)** and **English (US)** if either is missing.
-- *Build → Interaction Model → JSON Editor*: paste `alexa/interaction-model.json`, then **Save** and **Build Model**, for **every locale** the skill has. The invocation name is `home switch`.
+- *Sync locales*, on the same **Language settings** page: turn it on for English, with **English (IN)** as the primary locale and **English (US)** as secondary. From then on, building English (IN) copies its interaction model to English (US), so every model change is pasted and built **once**. The primary always wins: anything edited directly in English (US) is overwritten at the next sync. That's fine here, since both locales use the same model. To give one locale its own wording, turn sync off first.
+- *Build → Interaction Model → JSON Editor*, in **English (IN)**: paste `alexa/interaction-model.json`, then **Save** and **Build Model**. Sync copies it to English (US); switch to English (US) and check that it built too. The invocation name is `home switch`. Without sync, paste and build in each locale.
 - *Build → Utterance Profiler*, optional: "if the geyser is on" and "the geyser is on" should both resolve to `StatusIntent`, never `TurnOnIntent`.
 - *Build → Endpoint*: **HTTPS**, URL `https://<your hostname>/alexa/<ENDPOINT_TOKEN>`. For the certificate, choose *"My development endpoint is a sub-domain of a domain that has a wildcard certificate from a certificate authority"*.
 - Copy the **Skill ID** into `.env` if it isn't there yet, then `docker compose up -d` (**not** `restart`, which keeps the old environment).
 - *Test*: enable testing in **Development**.
 - *Distribution* is optional for a development skill. The text is in `alexa/skill-manifest.example.json`.
 
-**When you add a device in openHAB later**, add its name to the `DEVICE` slot type here too, and Build again. Alexa passes unknown names through, but hears listed ones far better.
+**When you add a device in openHAB later**, add its name to the `DEVICE` slot type here too, in English (IN), and Build again; sync carries it to English (US). Alexa passes unknown names through, but hears listed ones far better.
 
 ## 7. Wire the Tunnel
 
@@ -164,7 +165,7 @@ docker compose up -d --build
 curl -s localhost:8083/health
 ```
 
-If `git diff --stat <old-commit> HEAD -- alexa/` lists `interaction-model.json`, paste it and **Build Model** for each locale, as in step 6. Code and model deploy by different routes.
+If `git diff --stat <old-commit> HEAD -- alexa/` lists `interaction-model.json`, paste it into **English (IN)** and **Build Model**, as in step 6; sync copies it to English (US). Code and model deploy by different routes.
 
 ## When Something Goes Wrong
 
