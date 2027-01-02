@@ -10,7 +10,9 @@ _ALIASES = {
     "g": {"g", "gm", "gms", "gram", "grams", "gramme", "grammes"},
     "l": {"l", "ltr", "ltrs", "litre", "litres", "liter", "liters"},
     "ml": {"ml", "mls", "millilitre", "millilitres", "milliliter", "milliliters"},
-    "": {"", "piece", "pieces", "pc", "pcs", "item", "items", "unit", "units", "nos", "number"},
+    # "count": "the eggs count is 39", where the model gave the unit "count".
+    "": {"", "piece", "pieces", "pc", "pcs", "item", "items", "unit", "units", "nos", "number"}
+    | {"count", "counts"},
 }
 _CANONICAL = {alias: unit for unit, aliases in _ALIASES.items() for alias in aliases}
 

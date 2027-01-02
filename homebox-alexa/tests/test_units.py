@@ -22,6 +22,9 @@ from homebox_alexa.units import canonical, convert, is_measure, spoken
         ("", ""),
         ("piece", ""),
         ("pieces", ""),
+        # "the eggs count is 39": the model gave the unit "count".
+        ("count", ""),
+        ("counts", ""),
         ("packets", "packet"),
         ("boxes", "box"),
         ("bottle", "bottle"),

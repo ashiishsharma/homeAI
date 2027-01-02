@@ -660,6 +660,10 @@ class Engine:
                 continue
 
             units[p.target_id] = stored = self.hb.unit_of(p.target_id)
+            if p.all and p.quantity is not None and p.amount is None:
+                # A number said is what was used, even when the model also
+                # set "all": "used up 128 eggs" out of 167 leaves 39.
+                p.all = False
             if p.all or p.amount is not None:
                 continue
             if p.quantity is None:
