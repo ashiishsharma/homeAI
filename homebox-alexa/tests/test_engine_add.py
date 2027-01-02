@@ -228,6 +228,15 @@ def test_unit_clash_asks_and_applies_factor(hb):
     assert hb.item_named("milk", "fridge").quantity == 4
 
 
+def test_count_as_the_unit_is_a_plain_number(hb):
+    # "the eggs count in the refrigerator is thirty nine": the model gave
+    # the unit "count", which once asked "How many is a count?".
+    out = Engine(hb).add([item("eggs", 39, "count", "fridge")], None)
+
+    assert out.question is None
+    assert hb.item_named("eggs").quantity == 45
+
+
 def test_durable_item_follows_the_same_rules(hb):
     engine = Engine(hb)
     engine.add([item("drill", 1, place="attic", category="Tools")], None)

@@ -1855,3 +1855,102 @@ def test_nothing_unsaved_leaves_nothing_to_tell(skill, session, store):
     session.end()
 
     assert Session(skill).launch().speech == WELCOME
+
+
+# --- setting a count ----------------------------------------------------------
+
+
+def set_count(*items, target=""):
+    return reading(request("set", *items, target=target))
+
+
+def test_set_makes_the_count_what_was_said(session, store, hb):
+    # The eggs conversation of 2027-01-02: this sentence was saved as 39 more.
+    turn, _ = with_worker(
+        store,
+        set_count(item("eggs", 39, place="Refrigerator")),
+        lambda: session.answer(
+            "update the total eggs count in kitchen refrigerator to thirty nine"
+        ),
+    )
+    assert turn.speech == f"You now have 39 eggs, in the refrigerator. {ANYTHING_ELSE}"
+    assert turn.listens
+    assert hb.item_named("eggs").quantity == 39
+    assert session.attributes["saved_count"] == 1
+
+
+def test_undo_after_a_set_puts_the_count_back(session, store, hb):
+    with_worker(store, set_count(item("eggs", 39)), lambda: session.answer("I have 39 eggs"))
+
+    turn = session.answer("undo")
+
+    assert hb.item_named("eggs").quantity == 6
+    assert "Eggs is back to 6." in turn.speech
+
+
+def test_set_without_a_number_asks_and_a_worded_answer_sets_it(session, store, hb):
+    turn, _ = with_worker(
+        store, set_count(item("eggs")), lambda: session.answer("update the eggs count")
+    )
+    assert turn.speech == "How many eggs do you have now?"
+    assert session.attributes["question"]["kind"] == "set"
+
+    # The model reads nothing in the reply; the words answer it.
+    turn, _ = with_worker(store, reading(), lambda: session.answer("thirty nine"))
+
+    assert hb.item_named("eggs").quantity == 39
+    assert turn.speech == f"You now have 39 eggs, in the refrigerator. {ANYTHING_ELSE}"
+
+
+def test_a_set_while_a_question_waits_is_finish_this_first(session, store, hb):
+    with_worker(store, add(item("butter", 1)), lambda: session.answer("got butter"))
+    turn, _ = with_worker(
+        store, set_count(item("eggs", 39)), lambda: session.answer("I have 39 eggs")
+    )
+    assert turn.speech == f"{FINISH_FIRST} Where are you keeping the butter?"
+    assert hb.item_named("eggs").quantity == 6
+
+
+def test_a_set_after_an_answer_waits_behind_the_question(session, store, hb):
+    with_worker(store, add(item("butter", 1)), lambda: session.answer("got butter"))
+    turn, _ = with_worker(
+        store,
+        reading(request("set", item("eggs", 39)), answer="Refrigerator"),
+        lambda: session.answer("in the fridge, and I have 39 eggs"),
+    )
+    assert hb.item_named("butter", "fridge") is not None
+    assert hb.item_named("eggs").quantity == 39
+    assert "You now have 39 eggs" in turn.speech
+
+
+def test_a_place_the_model_put_in_a_sets_target_picks_the_item(session, store, hb):
+    hb.add_item("Eggs", 3, "pantry")
+    turn, _ = with_worker(
+        store,
+        set_count(item("eggs", 39), target="the pantry"),
+        lambda: session.answer("the eggs in the pantry are 39"),
+    )
+    assert turn.speech == f"You now have 39 eggs, in the pantry. {ANYTHING_ELSE}"
+    assert hb.item_named("eggs", "fridge").quantity == 6
+
+
+def test_walk_away_from_a_set_question_is_told_next_time(skill, session, store, hb):
+    with_worker(store, set_count(item("eggs")), lambda: session.answer("update the eggs count"))
+    session.end()
+
+    later = Session(skill)
+    turn = later.launch()
+    assert turn.speech == (
+        "Home Box here. Your last one wasn't saved: update the eggs count. "
+        "How many eggs do you have now?"
+    )
+
+
+def test_how_many_now_answered_with_the_items_name_sets_it(session, store, hb):
+    with_worker(store, set_count(item("eggs")), lambda: session.answer("update the eggs count"))
+
+    # The model reads nothing in the reply, and the words carry "eggs".
+    turn, _ = with_worker(store, reading(), lambda: session.answer("I have 39 eggs now"))
+
+    assert hb.item_named("eggs").quantity == 39
+    assert turn.speech == f"You now have 39 eggs, in the refrigerator. {ANYTHING_ELSE}"

@@ -17,7 +17,7 @@ import logging
 import re
 import time
 
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, ValidationError, field_validator, model_validator
 
 from .deadline import Deadline
 from .llm_client import LLMClient
@@ -40,7 +40,7 @@ _ITEM_SCHEMA = {
     },
 }
 
-INTENTS = ("add", "use", "list", "find", "undo", "done", "help", "other")
+INTENTS = ("add", "use", "set", "list", "find", "undo", "done", "help", "other")
 
 _REQUEST_SCHEMA = {
     "type": "object",
@@ -99,6 +99,9 @@ items the question was about as a request. Each request is \
 - add: they bought, got, put away, kept or stored something.
 - use: they used some of something, or all of it: finished, used up, gave \
 away, threw away, removed, ran out of. Set "all" true when all of it is gone.
+- set: they say how many or how much of something there is now, or ask to \
+change, correct or update its count to a number ("I have 39 eggs now", "update \
+the eggs count to 39"). quantity: the new total.
 - list: they ask what is in a place. target: the place.
 - find: they ask where something is, whether there is any, or how much is \
 left. target: the item.
@@ -170,10 +173,10 @@ class ParsedItem(BaseModel):
 
     @field_validator("quantity")
     @classmethod
-    def _positive(cls, value: float | None) -> float | None:
-        # Zero or a negative amount is never something said; treat it as
-        # "no amount" and let the engine's defaults apply.
-        return value if value is not None and value > 0 else None
+    def _not_negative(cls, value: float | None) -> float | None:
+        # A negative amount is never something said; treat it as "no amount"
+        # and let the engine's defaults apply. Zero is settled by the request.
+        return value if value is not None and value >= 0 else None
 
     @field_validator("category")
     @classmethod
@@ -219,6 +222,16 @@ class Request(BaseModel):
             if not (isinstance(data, dict) and isinstance(data.get("name"), str))
             or data["name"].strip()
         ]
+
+    @model_validator(mode="after")
+    def _zero_is_a_total_only(self) -> "Request":
+        # Only a set's zero is something said ("update the eggs to zero"). In
+        # any other request it's no amount, so the engine's defaults apply.
+        if self.intent != "set":
+            for item in self.items:
+                if item.quantity == 0:
+                    item.quantity = None
+        return self
 
 
 class Reading(BaseModel):

@@ -32,7 +32,10 @@ _EVERYTHING = {
     "whole thing",
 }
 # Words that can sit between a number and its unit, or after it.
-_FILLER = {"a", "an", "of", "the", "please", "only", "just", "about", "around", "it", "them"}
+# "now", "left" and "remaining" answer "How many … do you have now?" ("39
+# now"), and are never a unit.
+_FILLER = {"a", "an", "of", "the", "please", "only", "just", "about", "around", "it", "them",
+           "now", "left", "remaining"}  # fmt: skip
 # Words an answer can start with before its amount: "I used two hundred
 # grams", "about 200 grams", "I think two", "it's two". Never "a" or "half",
 # which are amounts themselves.

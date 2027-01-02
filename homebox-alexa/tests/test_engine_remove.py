@@ -32,6 +32,30 @@ def test_finish_sets_zero_and_keeps_place(hb):
     assert out.saved == 1
 
 
+def test_a_number_said_beats_all_gone(hb):
+    # "used up one twenty eight eggs", out of 167: the model set "all" as
+    # well as the number, and every egg was taken.
+    hb.item_map[hb.item_named("eggs").id].quantity = 167
+
+    out = Engine(hb).remove([item("eggs", 128, all_=True)])
+
+    assert hb.item_named("eggs").quantity == 39
+    assert out.speech == "You have 39 eggs left, in the refrigerator."
+
+
+def test_all_gone_with_the_whole_amount_said_empties_it(hb):
+    out = Engine(hb).remove([item("eggs", 6, all_=True)])
+
+    assert hb.item_named("eggs").quantity == 0
+    assert out.speech == "There's no eggs left. It was in the refrigerator."
+
+
+def test_all_gone_with_a_number_said_converts_units(hb):
+    Engine(hb).remove([item("rice", 300, "g", all_=True)])
+
+    assert hb.item_named("rice").quantity == pytest.approx(0.7)
+
+
 def test_stated_amount_subtracts(hb):
     out = Engine(hb).remove([item("eggs", 2)])
 
