@@ -85,7 +85,12 @@ def test_response_format_is_a_strict_reading_schema():
 
 
 def test_intents_are_the_spec_list():
-    assert INTENTS == ("add", "use", "list", "find", "undo", "done", "help", "other")
+    assert INTENTS == ("add", "use", "set", "list", "find", "undo", "done", "help", "other")
+
+
+def test_the_prompt_says_what_a_set_is():
+    system = build_messages("x", "Anything else?", [], [])[0]["content"]
+    assert "- set: they say how many or how much of something there is now" in system
 
 
 def test_categories_are_the_spec_list():
@@ -165,6 +170,18 @@ def test_unknown_category_becomes_other():
 @pytest.mark.parametrize("quantity", [0, -1])
 def test_non_positive_quantity_becomes_none(quantity):
     reading = read_reply(_reading(_request("add", _item(quantity=quantity))))
+    assert reading.requests[0].items[0].quantity is None
+
+
+def test_a_set_keeps_a_total_of_zero():
+    # "update the eggs to zero": a total, not a missing amount.
+    reading = read_reply(_reading(_request("set", _item(quantity=0))))
+    assert reading.requests[0].intent == "set"
+    assert reading.requests[0].items[0].quantity == 0
+
+
+def test_a_set_drops_a_negative_total():
+    reading = read_reply(_reading(_request("set", _item(quantity=-3))))
     assert reading.requests[0].items[0].quantity is None
 
 

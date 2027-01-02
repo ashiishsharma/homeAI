@@ -4,8 +4,8 @@ Alexa is used as speech-to-text and text-to-speech. Every sentence except a
 control word (``openers.control``: stop, continue, yes, no, undo, that's
 all, help) goes through the Redis queue to the worker, where the model reads
 it, with what was just asked, into a reading: the answer to a waiting
-question, a place per item, and the requests made (add, use, list, find,
-undo, done, help, other). Everything else runs here, synchronously, against
+question, a place per item, and the requests made (add, use, set, list,
+find, undo, done, help, other). Everything else runs here, synchronously, against
 Homebox: the inventory rules, the follow-up questions, finding, listing and
 undo.
 
@@ -107,10 +107,17 @@ SAY_IT_AGAIN = "If you still want it, say it again."
 HELP = (
     "Tell me what you put away, like: I bought two packets of milk, in the fridge. "
     "Or what you used up, like: I finished the eggs. "
+    "Or how many you have now, like: I have 30 eggs. "
     "You can ask what's in a place, or where something is. "
     "Say undo that to take back the last one, and stop when you're done."
 )
 ERROR = "Sorry, something went wrong on my end. Try again in a moment."
+
+# The requests that write to Homebox, and the kinds of question they ask.
+# They share an undo record, wait behind a question ("Let's finish this
+# first"), and leave a note when the session ends with one unsaved.
+WRITES = ("add", "use", "set")
+WRITE_KINDS = ("add", "remove", "set")
 
 # Must match alexa/interaction-model.json; test_interaction_model.py pins it.
 ADD_INTENT = "AddIntent"
@@ -272,7 +279,7 @@ def _target_as_place(request: dict) -> dict:
     they are. qwen2.5:7b read "I kept my saree in the storeroom almirah" as
     an add of the saree, with no place, and target "storeroom almirah"."""
     target = request["target"]
-    if request["intent"] not in ("add", "use") or not target:
+    if request["intent"] not in WRITES or not target:
         return request
     if any(same_name(str(data.get("name") or ""), target) for data in request["items"]):
         return request
@@ -427,12 +434,12 @@ def _items(request: dict) -> list[Pending]:
 
 
 def _writes(requests: list[dict]) -> bool:
-    return any(r["intent"] in ("add", "use") for r in requests)
+    return any(r["intent"] in WRITES for r in requests)
 
 
 # What else an answer can ask for, run once its question is settled. An undo
 # or an "other" in an answer is noise around the answer, so it is dropped.
-_EXTRA_INTENTS = ("add", "use", "list", "find", "done", "help")
+_EXTRA_INTENTS = ("add", "use", "set", "list", "find", "done", "help")
 
 
 def _extras(q: Question, requests: list[dict]) -> list[dict]:
@@ -447,7 +454,7 @@ def _extras(q: Question, requests: list[dict]) -> list[dict]:
     for request in requests:
         if request["intent"] not in _EXTRA_INTENTS:
             continue
-        if request["intent"] in ("add", "use"):
+        if request["intent"] in WRITES:
             items = [
                 data
                 for data in request["items"]
@@ -771,7 +778,7 @@ class _Turn:
                     finish_first = True
                 else:
                     lines.append(line)
-            elif request["intent"] in ("add", "use"):
+            elif request["intent"] in WRITES:
                 finish_first = True
         if finish_first:
             lines.append(FINISH_FIRST)
@@ -801,8 +808,8 @@ class _Turn:
         was queued behind the question.
         """
         self._record(outcome)
-        if q.kind in ("add", "remove"):
-            # An add's or use's question belongs to a sentence whose record
+        if q.kind in WRITE_KINDS:
+            # An add's, use's or set's question belongs to a sentence whose record
             # has started, in this session or (resumed) in the one before.
             self.attrs[STARTED] = True
         queued = list(self.attrs.get(QUEUED) or [])
@@ -846,7 +853,7 @@ class _Turn:
             intent, target = request["intent"], request["target"]
             outcome = None
             try:
-                if intent in ("add", "use"):
+                if intent in WRITES:
                     items = _items(request)
                     if not items:
                         spoken.append(NO_ITEMS_LINE)
@@ -856,6 +863,8 @@ class _Turn:
                         self.attrs[STARTED] = started = True
                     if intent == "add":
                         outcome = self.engine.add(items, self.attrs.get(LAST_PLACE))
+                    elif intent == "set":
+                        outcome = self.engine.set_count(items, self.attrs.get(LAST_PLACE))
                     else:
                         outcome = self.engine.remove(items)
                 elif intent in ("list", "find"):
@@ -908,6 +917,8 @@ class _Turn:
                 follow = NEXT_ADD
             elif intent == "use":
                 follow = NEXT_REMOVE
+            elif intent == "set":
+                follow = ANYTHING_ELSE
 
         self.attrs[QUEUED] = []
         follow = follow or REPROMPT
@@ -1015,7 +1026,7 @@ def _unsaved_note(attributes: dict) -> dict | None:
     job = attributes.get(PENDING_JOB)
     question = attributes.get(QUESTION)
     queued = list(attributes.get(QUEUED) or [])
-    if question and question.get("kind") not in ("add", "remove") and not queued:
+    if question and question.get("kind") not in WRITE_KINDS and not queued:
         question = None
     if not said or not (job or question):
         return None

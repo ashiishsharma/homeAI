@@ -78,7 +78,8 @@ class Pending:
     target_id: str | None = None
     # How many of the stored unit one said unit is ("2 packets a litre").
     factor: float | None = None
-    # For removals: how much was used, already in the stored unit.
+    # In the stored unit: for a removal how much was used, for a set the
+    # new total.
     amount: float | None = None
 
     @classmethod
@@ -104,7 +105,7 @@ class Pending:
 @dataclass
 class Question:
     type: str
-    # "add", "remove" or "list".
+    # "add", "remove", "set" or "list".
     kind: str
     items: list[Pending]
     prompt: str
@@ -342,10 +343,14 @@ class Engine:
             subject=spoken_place,
         )
 
-    @staticmethod
-    def _added_amount(p: Pending, stored: str) -> float | None:
+    @classmethod
+    def _added_amount(cls, p: Pending, stored: str) -> float | None:
         """How much ``p`` adds, in the stored unit, or None on a clash."""
-        quantity = p.quantity or 1
+        return cls._in_stored_unit(p.quantity or 1, p, stored)
+
+    @staticmethod
+    def _in_stored_unit(quantity: float, p: Pending, stored: str) -> float | None:
+        """``quantity`` of ``p``'s unit in the stored unit, or None on a clash."""
         said = canonical(p.unit)
         if not said:
             # No unit said: assume the stored one (and read it back).
@@ -550,6 +555,9 @@ class Engine:
             if amount is None:
                 return _ask(q)
             if amount.everything:
+                if q.kind == "set":
+                    # "All of it" is no count.
+                    return _ask(q)
                 p.all = True
                 return self._continue(q, last_place_id)
             stored = self.hb.unit_of(p.target_id)
@@ -560,7 +568,10 @@ class Engine:
             )
             if used is None:
                 name = display(p.name).lower()
-                q.prompt = f"How much {name} did you use, in {spoken(stored, 2)}?"
+                if q.kind == "set":
+                    q.prompt = self._how_many_now(name, stored, again=True)
+                else:
+                    q.prompt = f"How much {name} did you use, in {spoken(stored, 2)}?"
                 return _ask(q)
             p.amount = used
             return self._continue(q, last_place_id)
@@ -622,6 +633,8 @@ class Engine:
         """Pick up resolution where the question left it."""
         if q.kind == "remove":
             return self.remove(q.items)
+        if q.kind == "set":
+            return self.set_count(q.items, last_place_id)
         return self.add(q.items, last_place_id)
 
     # --- using up ------------------------------------------------------------
@@ -632,30 +645,9 @@ class Engine:
         units: dict[str, str] = {}
 
         for index, p in enumerate(items):
-            # target_id "" means "looked for and not found".
-            if p.target_id is None:
-                matches = find_items(p.name, list(stock.values()))
-                if p.place.strip() and matches:
-                    within = set()
-                    for place in match_places(p.place, places):
-                        within |= descendants(place.id, places)
-                    narrowed = [m for m in matches if m.parent_id in within]
-                    matches = narrowed or matches
-                if not matches:
-                    p.target_id = ""
-                    continue
-                if len(matches) > 1:
-                    return _ask(
-                        Question(
-                            WHICH_ITEM,
-                            "remove",
-                            items,
-                            self._which_item_prompt(p.name, matches, places),
-                            options=[m.id for m in matches],
-                            subject=str(index),
-                        )
-                    )
-                p.target_id = matches[0].id
+            question = self._target_question(items, index, p, stock, places, "remove")
+            if question is not None:
+                return _ask(question)
             if not p.target_id:
                 continue
 
@@ -687,6 +679,42 @@ class Engine:
             p.amount = used
 
         return self._commit_remove(items, stock, units, places)
+
+    def _target_question(
+        self,
+        items: list[Pending],
+        index: int,
+        p: Pending,
+        stock: dict[str, Item],
+        places: list[Place],
+        kind: str,
+    ) -> Question | None:
+        """Find the stored item ``p`` means, narrowed by the place said, or
+        ask which one when several match. ``target_id`` "" means "looked for
+        and not found"."""
+        if p.target_id is not None:
+            return None
+        matches = find_items(p.name, list(stock.values()))
+        if p.place.strip() and matches:
+            within = set()
+            for place in match_places(p.place, places):
+                within |= descendants(place.id, places)
+            narrowed = [m for m in matches if m.parent_id in within]
+            matches = narrowed or matches
+        if not matches:
+            p.target_id = ""
+            return None
+        if len(matches) > 1:
+            return Question(
+                WHICH_ITEM,
+                kind,
+                items,
+                self._which_item_prompt(p.name, matches, places),
+                options=[m.id for m in matches],
+                subject=str(index),
+            )
+        p.target_id = matches[0].id
+        return None
 
     def _commit_remove(
         self,
@@ -737,6 +765,95 @@ class Engine:
             elif used > before:
                 had = quantity_phrase(name, before, stored)
                 lines.append(f"You only had {had}, so there's none left. It was in {where}.")
+            else:
+                lines.append(f"There's no {name} left. It was in {where}.")
+        return saved
+
+    # --- setting a count -----------------------------------------------------
+
+    def set_count(self, items: list[Pending], last_place_id: str | None) -> Outcome:
+        """ "I have 39 eggs now": each item's count becomes the number said.
+
+        Items are found as for using up, and units follow the adding rules.
+        With no number, it asks how many there are now. If none of the items
+        is recorded and each has a count above zero, they're added instead,
+        as if put away, which may ask where.
+        """
+        places = self.hb.places()
+        stock = {item.id: item for item in self.hb.items()}
+        for index, p in enumerate(items):
+            question = self._target_question(items, index, p, stock, places, "set")
+            if question is not None:
+                return _ask(question)
+        if items and not any(p.target_id for p in items) and all(p.quantity for p in items):
+            for p in items:
+                p.target_id = None
+            return self.add(items, last_place_id)
+
+        units: dict[str, str] = {}
+        for index, p in enumerate(items):
+            if not p.target_id:
+                continue
+            units[p.target_id] = stored = self.hb.unit_of(p.target_id)
+            if p.amount is not None:
+                continue
+            if p.quantity is None:
+                prompt = self._how_many_now(display(p.name).lower(), stored)
+                return _ask(
+                    Question(HOW_MUCH, "set", items, prompt, options=[str(index)], subject=p.name)
+                )
+            total = self._in_stored_unit(p.quantity, p, stored)
+            if total is None:
+                return _ask(self._clash(items, index, p, stored, kind="set"))
+            p.amount = total
+
+        undo: list[dict] = []
+        lines: list[str] = []
+        try:
+            saved = self._write_sets(items, stock, units, places, undo, lines)
+        except HomeboxUnavailable:
+            self._rollback(undo)
+            raise
+        return Outcome(speech=clean(" ".join(lines)), undo=undo, saved=saved)
+
+    @staticmethod
+    def _how_many_now(name: str, stored: str, again: bool = False) -> str:
+        """ "How many eggs do you have now?"; asked again after an answer in
+        a unit that doesn't convert, it names the stored unit."""
+        if is_measure(stored):
+            unit = f", in {spoken(stored, 2)}" if again else ""
+            return f"How much {name} do you have now{unit}?"
+        if stored:
+            return f"How many {spoken(stored, 2)} of {name} do you have now?"
+        return f"How many {name} do you have now?"
+
+    def _write_sets(
+        self,
+        items: list[Pending],
+        stock: dict[str, Item],
+        units: dict[str, str],
+        places: list[Place],
+        undo: list[dict],
+        lines: list[str],
+    ) -> int:
+        saved = 0
+        for p in items:
+            if not p.target_id:
+                lines.append(f"I don't have any {display(p.name).lower()} recorded.")
+                continue
+            item = stock[p.target_id]
+            stored = units.get(item.id, "")
+            name = item.name.lower()
+            before = item.quantity
+            item.quantity = max(0.0, p.amount or 0.0)
+            self.hb.set_quantity(item.id, item.quantity)
+            undo.append(
+                {"op": "qty", "id": item.id, "name": name, "before": before, "unit": stored}
+            )
+            saved += 1
+            where = self._where(item, places)
+            if item.quantity > 0:
+                lines.append(f"{self._now_line(item, stored)}, in {where}.")
             else:
                 lines.append(f"There's no {name} left. It was in {where}.")
         return saved

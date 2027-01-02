@@ -13,10 +13,11 @@ You:   That's all.
 Alexa: Saved 2 items. Bye.
 ```
 
-It does four things, however they're worded:
+It does five things, however they're worded:
 
 - adding ("I bought …", "kept two packets of milk in fridge");
 - using up ("I finished the milk", "I used two eggs");
+- setting a count, whatever was recorded ("I have 39 eggs now", "update the eggs count to 39");
 - listing a place ("what's in the fridge", "what all I have in my kitchen");
 - finding ("where is the drill", "do we have any atta left").
 

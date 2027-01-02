@@ -3,8 +3,8 @@
 #   docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
 #
 # One case per line: expected | asked | sentence
-#   expected  comma-separated intents in order: add, use, list, find, undo,
-#             done, help, other; "answer" first when the sentence answers a
+#   expected  comma-separated intents in order: add, use, set, list, find,
+#             undo, done, help, other; "answer" first when the sentence answers a
 #             follow-up question (an answer, or a place per item). After an
 #             open question ("Anything else?") an answer is ignored, as the
 #             skill ignores it.
@@ -39,6 +39,16 @@ use | What did you put away, use up, or want to find? | the paneer is finished
 use | Anything else? | I gave away the old drill
 use | What did you put away, use up, or want to find? | threw away the expired bread
 use | What did you put away, use up, or want to find? | took out 200 grams of dahi for the raita
+use | What else did you buy? | used up one twenty eight eggs
+
+# --- setting a count --------------------------------------------------------------
+# The first four are the eggs conversation of 2027-01-02, as Alexa heard it.
+# Each was saved as 39 more eggs before "set" existed.
+set | What did you put away, use up, or want to find? | update the total eggs count in kitchen refrigerator to thirty nine
+set | What else did you buy? | no the eggs count is thirty nine
+set | What else did you buy? | the eggs count is refrigerator is thirty nine only
+set | What else did you buy? | the number of eggs in the refrigerator is thirty nine only
+set | Anything else? | change the rice to two kilos
 
 # --- listing a place ------------------------------------------------------------
 list | What did you put away, use up, or want to find? | what's in the refrigerator
@@ -55,6 +65,7 @@ find | What did you put away, use up, or want to find? | do we have milk
 find | What did you put away, use up, or want to find? | how much rice is left
 find | Anything else? | is there any dahi
 find | What did you put away, use up, or want to find? | any idea where the screwdriver went
+find | What else did you use up? | how many eggs are available
 
 # --- answers to each kind of question ------------------------------------------------
 answer | Where are you keeping the butter? | in the fridge I think
@@ -67,6 +78,7 @@ answer | You have milk in packets. How many packets is a litre? | two
 answer | The milk in the refrigerator or the pantry? | the one in the pantry
 answer | How much rice did you use? | about two hundred grams
 answer | How much rice did you use? | all of it
+answer | How many eggs do you have now? | thirty nine
 
 # --- an answer and something more ------------------------------------------------------
 answer,find | Where are you keeping the butter? | the fridge, and where's my drill

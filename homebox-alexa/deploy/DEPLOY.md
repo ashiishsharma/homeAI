@@ -177,7 +177,7 @@ curl -s http://<gl752vw-lan-address>:8082/parse/<ENDPOINT_TOKEN> \
 
 ### Check the Wording
 
-`deploy/wording.txt` holds 66 sample sentences, each with what Alexa had just asked and what the sentence should be read as. They cover Indian and American wording for every story, synonyms ("dahi"), an answer to each kind of question, an answer with something more, two requests in one sentence, and things Home Box doesn't do. The last twelve also say where the skill should end up, on nested and shared places. Run them all through the model:
+`deploy/wording.txt` holds 74 sample sentences, each with what Alexa had just asked and what the sentence should be read as. They cover Indian and American wording for every story, setting a count, synonyms ("dahi"), an answer to each kind of question, an answer with something more, two requests in one sentence, and things Home Box doesn't do. The last twelve also say where the skill should end up, on nested and shared places. Run them all through the model:
 
 ```bash
 docker compose exec -T api python -m homebox_alexa.wording < deploy/wording.txt
@@ -222,6 +222,8 @@ How it got there: the 54 intent cases scored 48/54. With the place cases added, 
 | I kept the jam in the pantry, and where are the eggs | What did you put away…? | a place for the jam, and the eggs with no place; no find | **Heard.** The jam is put away (a pantry you don't have gets *"Should I add it?"* first), but "where are the eggs" gets no answer: ask it again. |
 
 Five of the eight never reach your ears, because when the model reads no answer (or only restates the question's item), the skill tries the words themselves with the same rules stage 1 used. The other three cost an extra sentence or a question asked again; none saves anything wrong. Among the intent cases, exactly these eight missing is the expected result. **Any other mismatch is new**: read its `read:` line.
+
+**Setting a count (2027-01-02) is a prompt change, gated like one.** It added a `set` intent, with one line in the prompt, and eight lines to `wording.txt`: five `set` lines, four of them from a real conversation where "the eggs count is 39" was saved as 39 more eggs each time, plus "used up one twenty eight eggs", "how many eggs are available", and an answer to *"How many eggs do you have now?"*. The 58/66 baseline above was measured before it. **Keep `set` only if every line that passed at 58/66 still passes**, on the same household. The new lines' own results become the new baseline. If an old line now fails, the prompt's `set` line is what changed: reword it or take it out, one step at a time, as for any prompt change.
 
 **Run it again after any change of `LLM_MODEL` or of the prompt**, and add a line for any real sentence that was misread (see "When a Turn Goes Wrong" below). Another engine will miss different lines. A few mismatches are worth reading, not necessarily fixing: the inventory rules still check every place and item, everything saved is read back, and "undo that" takes back the whole sentence.
 
@@ -299,9 +301,10 @@ You:   Alexa, open home box
 Alexa: Home Box here. What did you put away, use up, or want to find?
 You:   what can I say
 Alexa: Tell me what you put away, like: I bought two packets of milk, in the fridge.
-       Or what you used up, like: I finished the eggs. You can ask what's in a place,
-       or where something is. Say undo that to take back the last one, and stop when
-       you're done. What did you put away, use up, or want to find?
+       Or what you used up, like: I finished the eggs. Or how many you have now,
+       like: I have 30 eggs. You can ask what's in a place, or where something is.
+       Say undo that to take back the last one, and stop when you're done.
+       What did you put away, use up, or want to find?
 You:   that's all
 Alexa: Okay. Bye.
 ```
@@ -434,8 +437,25 @@ You:   the one in the pantry
 Alexa: There's no milk left. It was in the pantry. What else did you use up?
 ```
 
+Saying how many there are now, whatever was recorded. The eggs are at 0 after the first conversation above:
+
+```text
+You:   the eggs count in the refrigerator is thirty nine
+Alexa: You now have 39 eggs, in the refrigerator. Anything else?
+You:   undo
+Alexa: Undone. Eggs is back to 0. Anything else?
+You:   update the eggs count
+Alexa: How many eggs do you have now?
+You:   thirty nine
+Alexa: You now have 39 eggs, in the refrigerator. Anything else?
+You:   I used up twenty eggs
+Alexa: You have 19 eggs left, in the refrigerator. What else did you use up?
+```
+
 - [ ] A finished item stays in the web UI with quantity 0, in its place. It is not deleted or archived.
 - [ ] "I used some eggs", for a counted item, takes 1 without asking: *"You have 5 eggs left, in the refrigerator."*
+- [ ] A set replaces the count: the web UI shows exactly the number said, never that number added on.
+- [ ] A number said with "used up" or "finished" is what's taken off, not everything.
 
 ### 11.4 Listing a Place
 
