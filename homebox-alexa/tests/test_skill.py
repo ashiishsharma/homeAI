@@ -1944,3 +1944,13 @@ def test_walk_away_from_a_set_question_is_told_next_time(skill, session, store, 
         "Home Box here. Your last one wasn't saved: update the eggs count. "
         "How many eggs do you have now?"
     )
+
+
+def test_how_many_now_answered_with_the_items_name_sets_it(session, store, hb):
+    with_worker(store, set_count(item("eggs")), lambda: session.answer("update the eggs count"))
+
+    # The model reads nothing in the reply, and the words carry "eggs".
+    turn, _ = with_worker(store, reading(), lambda: session.answer("I have 39 eggs now"))
+
+    assert hb.item_named("eggs").quantity == 39
+    assert turn.speech == f"You now have 39 eggs, in the refrigerator. {ANYTHING_ELSE}"

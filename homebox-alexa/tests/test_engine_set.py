@@ -215,3 +215,18 @@ def test_failed_set_takes_back_what_it_wrote(hb):
 
     assert hb.item_named("eggs").quantity == 6
     assert hb.item_named("milk").quantity == 2
+
+
+@pytest.mark.parametrize(
+    "answer", ["39 eggs", "I have 39 eggs now", "39 now", "thirty nine left", "39 remaining"]
+)
+def test_how_many_now_answered_in_other_words(hb, answer):
+    # The item's own name, or "now" or "left", is no unit: it once asked
+    # "How many eggs do you have now?" again, word for word.
+    engine = Engine(hb)
+    asked = engine.set_count([item("eggs")], None)
+
+    out = engine.answer(roundtrip(asked.question), answer, None)
+
+    assert out.question is None
+    assert hb.item_named("eggs").quantity == 39

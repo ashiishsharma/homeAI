@@ -561,11 +561,11 @@ class Engine:
                 p.all = True
                 return self._continue(q, last_place_id)
             stored = self.hb.unit_of(p.target_id)
-            used = (
-                amount.quantity
-                if not amount.unit
-                else convert(amount.quantity, amount.unit, stored)
-            )
+            unit = amount.unit
+            if unit and same_name(unit, p.name):
+                # "39 eggs": the item's own name is no unit.
+                unit = ""
+            used = amount.quantity if not unit else convert(amount.quantity, unit, stored)
             if used is None:
                 name = display(p.name).lower()
                 if q.kind == "set":

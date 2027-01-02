@@ -55,6 +55,10 @@ def test_parse_number(text, expected):
         ("I used all of it", Amount(0, "", everything=True)),
         ("I used it all", Amount(0, "", everything=True)),
         ("I finished it", Amount(0, "", everything=True)),
+        # "How many eggs do you have now?": "now" or "left" is no unit.
+        ("39 now", Amount(39, "")),
+        ("thirty nine left", Amount(39, "")),
+        ("39 remaining", Amount(39, "")),
     ],
 )
 def test_parse_amount_past_filler(text, expected):
